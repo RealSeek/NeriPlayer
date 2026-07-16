@@ -257,7 +257,7 @@ private fun LibrarySyncDocument.toState(): LibrarySyncState {
     )
 }
 
-private fun defaultSyncHttpClient(): HttpClient = HttpClient(OkHttp) {
+internal fun defaultSyncHttpClient(): HttpClient = HttpClient(OkHttp) {
     install(HttpTimeout) {
         requestTimeoutMillis = 30_000L
         connectTimeoutMillis = 15_000L

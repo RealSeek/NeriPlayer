@@ -6,7 +6,7 @@
 
 ## 当前结论
 
-当前 Windows 版的核心功能、自动测试、绿色便携版和本机界面/本地播放验收均已完成。YouTube Music 搜索已改为与原版一致的 Innertube `WEB_REMIX` 协议，并在当前机器通过本地 Mihomo 路由真实搜索成功；在线来源的账号权限内容和 YouTube 登录态播放仍需用户环境复验。
+当前 Windows 版的核心功能、自动测试、绿色便携版和本机界面/本地播放验收均已完成。在线来源现已补齐网易云推荐/排行榜/用户歌单、Bilibili 收藏夹/合集、YouTube Music 推荐/资料库/歌单详情；网易云目录已通过真实网络冒烟，Bilibili 与 YouTube 的账号目录仍需使用有效登录会话复验。
 
 ## 已验证事实
 
@@ -15,7 +15,7 @@
 - Java 21 通过 mise 调用；Gradle wrapper 版本为 8.11.1。
 - 2026-07-16 已运行 `:shared:jvmTest :desktop:jvmTest :desktop:verifyWindowsDistribution`，结果为 `BUILD SUCCESSFUL`。
 - `createDistributable`、`portableZip`、`verifyPortableDistribution` 与 `verifyWindowsDistribution` 已通过。受限环境中的 WiX ICE 无法访问 Windows Installer 服务；切换到获准访问该服务的构建环境后，标准 `packageExe` 与 `packageMsi` 均成功完成，并继续通过反编译载荷审计。
-- 测试覆盖网易云、Bilibili、YouTube 的请求与解析路径，Bilibili 二维码 Cookie 累积，YouTube Chrome 动态页面 target、作用域 Cookie、结构化 AuthBundle、Innertube bootstrap/搜索/player 解析、代理选择、账号索引/Origin/动态签名、DPAPI 往返与旧载荷迁移，歌词时间轴，队列/歌单/历史/统计持久化，下载取消与重试，路径恢复校验，以及同步 v1/v2 兼容、墓碑、去重、统计分片和冲突重试。
+- 测试覆盖网易云推荐/排行榜/歌单详情，Bilibili 创建与收藏的收藏夹、合集展开与 UID 回退，YouTube Music 资料库/推荐/歌单详情 `browse` 解析，以及原有三平台搜索、取流、登录与 Cookie 路径；其余覆盖包括歌词、队列/歌单/历史/统计持久化、下载、路径恢复和同步冲突处理。
 - YouTube Chrome 登录已运行 8 秒真实 CDP 冒烟，确认隔离 Chrome 启动、Google 登录页 target 跟踪、`Network.getCookies` 往返、导航瞬断重试、`Browser.close` 和临时资料清理链路正常。
 - 一起听测试覆盖协议模型、轨道映射、邀请链接、房间号/昵称/UUID 约束、服务端时钟进度、漂移规划、客户端事件幂等字段、设置身份持久化、HTTP 控制重试、旧 `TRACK_FINISHED` 降级，以及身份恢复暂时失败后继续自动重连。
 - 当前环境无权写入 Kotlin daemon 目录时，Gradle 会回退到进程内编译；最终构建成功是判定依据。
@@ -24,9 +24,9 @@
 
 | 来源 | 实现状态 | 当前验证 |
 | --- | --- | --- |
-| 网易云音乐 | Cookie 导入、二维码登录、搜索、320kbps/高品质回退、歌词、播放、收藏、歌单、下载 | 真实认证和二维码接口冒烟此前已通过；自动测试通过 |
-| Bilibili | 官方二维码扫码、Cookie 导入、匿名搜索、WBI 搜索、分 P、DASH/Dolby/FLAC、durl 回退、请求头处理 | 真实匿名搜索和播放已通过；官方二维码创建及首次轮询返回 `86101`“未扫码”，接口冒烟通过 |
-| YouTube | Google Chrome 隔离网页登录、结构化 AuthBundle、原版 Innertube `WEB_REMIX` 歌曲搜索、Innertube player 直链与 NewPipe 解签回退、临时 URL 刷新、播放/歌单/历史/下载恢复 | 自动测试通过；通过自动识别本机 Mihomo `127.0.0.1:7890` 真实搜索 `baby` 成功，返回 `GqWYJT-iMTw`；实际 Google 账号登录和播放需用户环境复验 |
+| 网易云音乐 | Cookie/二维码登录、推荐歌单、官方排行榜、用户歌单与详情、搜索、取流、歌词、播放/收藏/下载 | 推荐 10、榜单 62、首榜详情 99 首的真实匿名目录冒烟通过；自动测试通过 |
+| Bilibili | 扫码/Cookie 登录、创建/收藏的收藏夹、视频合集展开、匿名/WBI 搜索、分 P、DASH/Dolby/FLAC、durl 回退 | 目录与合集契约测试通过；当前本机旧会话返回 `-101`，需重新扫码后做账号目录复验 |
+| YouTube | Chrome 登录、结构化 AuthBundle、首页推荐、资料库与歌单详情、Innertube `WEB_REMIX` 搜索/player、NewPipe 回退 | `browse`/搜索/player 自动测试通过；本机持久化会话已失效，需重新登录后做账号目录和播放复验 |
 
 ### 数据与安全
 
@@ -40,7 +40,7 @@
 
 ### 播放、界面与 Windows 集成
 
-- Compose Desktop 主窗口、导航、媒体库、在线来源、完整播放页、歌词、下载、统计、音频和应用设置页面均已接线；完整播放页包含播放、Seek、音量、随机/循环、收藏、下载、队列、歌词偏移、编辑和复制。
+- Compose Desktop 主窗口、导航、媒体库、在线来源、完整播放页、歌词、下载、统计、音频和应用设置页面均已接线；三个在线来源均提供目录/资料库、搜索和歌单详情二级页面，详情支持整单播放、收藏、加入本地歌单和下载。
 - 本地库支持目录递归扫描和 sidecar 原文/翻译/音译歌词及封面；队列支持上移、下移、移除、清空与播放模式切换。
 - libVLC 播放器、队列、进度、音量、倍速、10 段均衡器和 WASAPI 独占模式均已接入。
 - 系统托盘、关闭到托盘、动态窗口标题/托盘提示、全局媒体键、系统通知和双击音频启动均已接入。
@@ -76,8 +76,8 @@
 
 本轮本机验收已覆盖最终 EXE 启动、本地 MP3 播放、宽/窄窗口、完整播放页、可编辑队列、来源页、扫码对话框、音频设置和关闭到托盘。剩余是用户环境才能确认的事项：
 
-1. 使用用户自己的网易云或 Bilibili 账号完成扫码确认及账号权限歌曲的真实在线播放（Bilibili 匿名播放已通过）。
-2. 在 Chrome 中完成用户自己的 Google 登录，并在可访问 YouTube 的网络中完成真实播放。
+1. 重新扫码 Bilibili，并实测创建/收藏的收藏夹、视频合集和账号权限歌曲播放（当前旧会话返回 `-101`；匿名播放已通过）。
+2. 在 Chrome 中重新完成 Google 登录，并实测 YouTube Music 首页推荐、资料库、歌单详情和播放（当前保存会话已失效）。
 3. 在不同用户机上实际安装 EXE 或 MSI，验证开始菜单图标和文件双击关联。
 
 ## 已知限制

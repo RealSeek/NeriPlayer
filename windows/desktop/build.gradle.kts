@@ -239,6 +239,14 @@ tasks.register<JavaExec>("runYouTubeChromeLoginSmoke") {
     mainClass.set("auth.YouTubeChromeLoginSmokeKt")
 }
 
+tasks.register<JavaExec>("runOnlineCatalogSmoke") {
+    group = "verification"
+    description = "使用本机保存凭据验证 Bilibili 与 YouTube Music 远端歌单"
+    val jvmMain = kotlin.jvm().compilations.getByName("main")
+    classpath = jvmMain.output.allOutputs + jvmMain.configurations.runtimeDependencyConfiguration!!.let { files(it) }
+    mainClass.set("smoke.OnlineCatalogSmokeKt")
+}
+
 compose.desktop {
     application {
         mainClass = "moe.ouom.neriplayer.desktop.MainKt"

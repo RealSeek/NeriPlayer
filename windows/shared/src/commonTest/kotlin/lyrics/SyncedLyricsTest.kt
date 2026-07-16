@@ -40,7 +40,9 @@ class SyncedLyricsTest {
         )
 
         assertEquals(-1, findCurrentLineIndex(emptyList(), 0L))
-        assertEquals(0, findCurrentLineIndex(lines, 0L))
+        assertEquals(-1, findCurrentLineIndex(lines, 0L))
+        assertEquals(-1, findCurrentLineIndex(lines, 999L))
+        assertEquals(0, findCurrentLineIndex(lines, 1_000L))
         assertEquals(0, findCurrentLineIndex(lines, 1_999L))
         assertEquals(1, findCurrentLineIndex(lines, 2_000L))
         assertEquals(1, findCurrentLineIndex(lines, 9_000L))

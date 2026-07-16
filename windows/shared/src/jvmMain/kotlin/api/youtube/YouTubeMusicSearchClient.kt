@@ -34,6 +34,9 @@ private const val WEB_REMIX_CLIENT_NAME_NUMBER = "67"
 private const val SONG_SEARCH_PARAMS = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
 private const val SEARCH_RESULT_LIMIT = 30
 private const val SEARCH_PAGE_LIMIT = 10
+private const val BROWSE_PAGE_LIMIT = 20
+private const val LIBRARY_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
+private const val HOME_BROWSE_ID = "FEmusic_home"
 private const val BOOTSTRAP_TTL_MS = 10L * 60L * 1_000L
 
 internal data class YouTubeMusicBootstrap(
@@ -91,6 +94,59 @@ internal class YouTubeMusicSearchClient(
             }
         }
         throw lastError ?: IOException("YouTube Music 未返回可播放音频")
+    }
+
+    suspend fun getLibraryPlaylists(): List<YouTubeRemotePlaylist> {
+        check(authProvider().hasLoginCookies()) { "请先登录 YouTube Music" }
+        return browsePlaylists(LIBRARY_PLAYLISTS_BROWSE_ID, Int.MAX_VALUE)
+    }
+
+    suspend fun getHomePlaylists(limit: Int): List<YouTubeRemotePlaylist> {
+        check(authProvider().hasLoginCookies()) { "请先登录 YouTube Music" }
+        return browsePlaylists(HOME_BROWSE_ID, limit.coerceAtLeast(1))
+    }
+
+    suspend fun getPlaylistTracks(browseId: String): List<YouTubeSearchVideo> {
+        val normalizedBrowseId = normalizePlaylistBrowseId(browseId)
+        require(normalizedBrowseId.isNotBlank()) { "YouTube Music 歌单 browseId 为空" }
+        var bootstrap = bootstrap()
+        val locale = preferredLocale()
+        val tracks = mutableListOf<YouTubeSearchVideo>()
+        var continuation: String? = null
+        var page = 0
+        while (page < BROWSE_PAGE_LIMIT) {
+            val root = requestBrowse(normalizedBrowseId, continuation, bootstrap, locale)
+            tracks += parseYouTubeMusicPlaylistTracks(root)
+            continuation = findBrowseContinuation(root)
+            if (continuation.isNullOrBlank()) break
+            page++
+            if (page > 0 && tracks.isEmpty()) {
+                clearBootstrapCache()
+                bootstrap = bootstrap()
+            }
+        }
+        return tracks.distinctBy(YouTubeSearchVideo::videoId)
+    }
+
+    private suspend fun browsePlaylists(browseId: String, limit: Int): List<YouTubeRemotePlaylist> {
+        var bootstrap = bootstrap()
+        val locale = preferredLocale()
+        val playlists = mutableListOf<YouTubeRemotePlaylist>()
+        var continuation: String? = null
+        var page = 0
+        while (page < BROWSE_PAGE_LIMIT && playlists.size < limit) {
+            val root = requestBrowse(browseId, continuation, bootstrap, locale)
+            playlists += parseYouTubeMusicPlaylists(root)
+            if (browseId == HOME_BROWSE_ID) break
+            continuation = findBrowseContinuation(root)
+            if (continuation.isNullOrBlank()) break
+            page++
+            if (page > 0 && playlists.isEmpty()) {
+                clearBootstrapCache()
+                bootstrap = bootstrap()
+            }
+        }
+        return playlists.distinctBy(YouTubeRemotePlaylist::browseId).take(limit)
     }
 
     private suspend fun searchPages(
@@ -205,6 +261,33 @@ internal class YouTubeMusicSearchClient(
         )
         return runCatching { SEARCH_JSON.parseToJsonElement(responseText) as JsonObject }
             .getOrElse { throw IOException("YouTube Music 播放响应格式无效", it) }
+    }
+
+    private suspend fun requestBrowse(
+        browseId: String,
+        continuation: String?,
+        bootstrap: YouTubeMusicBootstrap,
+        locale: YouTubeMusicRequestLocale
+    ): JsonObject {
+        val url = "${musicOrigin.trimEnd('/')}/youtubei/v1/browse".toHttpUrl().newBuilder()
+            .addQueryParameter("prettyPrint", "false")
+            .addQueryParameter("key", bootstrap.apiKey)
+            .build()
+        val body = buildJsonObject {
+            put("context", buildContext(bootstrap, locale))
+            if (continuation.isNullOrBlank()) {
+                put("browseId", browseId)
+            } else {
+                put("continuation", continuation)
+            }
+        }
+        val responseText = executeText(
+            innertubeRequestBuilder(url, bootstrap, locale)
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+        )
+        return runCatching { SEARCH_JSON.parseToJsonElement(responseText) as JsonObject }
+            .getOrElse { throw IOException("YouTube Music 浏览响应格式无效", it) }
     }
 
     private fun innertubeRequestBuilder(
@@ -409,6 +492,158 @@ internal fun parseYouTubeMusicSearchResults(root: JsonObject, limit: Int = SEARC
         val renderer = item.objectOrNull()?.objectValue("musicResponsiveListItemRenderer") ?: return@mapNotNull null
         parseSearchRenderer(renderer)
     }.distinctBy(YouTubeSearchVideo::videoId).take(limit.coerceAtLeast(1))
+}
+
+internal fun parseYouTubeMusicPlaylists(root: JsonObject): List<YouTubeRemotePlaylist> {
+    val playlists = mutableListOf<YouTubeRemotePlaylist>()
+    root.visitObjects { container ->
+        container.objectValue("musicTwoRowItemRenderer")?.let { renderer ->
+            parsePlaylistRenderer(renderer)?.let(playlists::add)
+        }
+        container.objectValue("musicResponsiveListItemRenderer")?.let { renderer ->
+            parsePlaylistRenderer(renderer)?.let(playlists::add)
+        }
+    }
+    return playlists.distinctBy(YouTubeRemotePlaylist::browseId)
+}
+
+internal fun parseYouTubeMusicPlaylistTracks(root: JsonObject): List<YouTubeSearchVideo> {
+    val tracks = mutableListOf<YouTubeSearchVideo>()
+    root.visitObjects { container ->
+        container.objectValue("musicResponsiveListItemRenderer")
+            ?.let(::parseSearchRenderer)
+            ?.let(tracks::add)
+    }
+    return tracks.distinctBy(YouTubeSearchVideo::videoId)
+}
+
+private fun parsePlaylistRenderer(renderer: JsonObject): YouTubeRemotePlaylist? {
+    val browseId = renderer.directPlaylistBrowseId().takeIf(String::isNotBlank) ?: return null
+    val title = renderer.objectValue("title").textValue().ifBlank {
+        renderer.array("flexColumns")?.objectAt(0)
+            ?.objectValue("musicResponsiveListItemFlexColumnRenderer")
+            ?.objectValue("text")
+            .textValue()
+    }
+    if (title.isBlank()) return null
+    val subtitle = renderer.objectValue("subtitle").textValue().ifBlank {
+        renderer.array("flexColumns")?.objectAt(1)
+            ?.objectValue("musicResponsiveListItemFlexColumnRenderer")
+            ?.objectValue("text")
+            .textValue()
+    }
+    return YouTubeRemotePlaylist(
+        browseId = browseId,
+        playlistId = browseId.removePrefix("VL"),
+        title = title,
+        subtitle = subtitle,
+        coverUrl = renderer.objectValue("thumbnail").findThumbnailUrl(),
+        trackCount = parseTrackCount(subtitle)
+    )
+}
+
+private fun JsonObject.directPlaylistBrowseId(): String {
+    val candidates = buildList {
+        objectValue("navigationEndpoint")
+            ?.objectValue("browseEndpoint")
+            ?.string("browseId")
+            ?.takeIf(String::isNotBlank)
+            ?.let(::add)
+        objectValue("title")?.array("runs").orEmpty().forEach { run ->
+            run.objectOrNull()
+                ?.objectValue("navigationEndpoint")
+                ?.objectValue("browseEndpoint")
+                ?.string("browseId")
+                ?.takeIf(String::isNotBlank)
+                ?.let(::add)
+        }
+        array("flexColumns")?.objectAt(0)
+            ?.objectValue("musicResponsiveListItemFlexColumnRenderer")
+            ?.objectValue("text")
+            ?.array("runs")
+            .orEmpty()
+            .forEach { run ->
+                run.objectOrNull()
+                    ?.objectValue("navigationEndpoint")
+                    ?.objectValue("browseEndpoint")
+                    ?.string("browseId")
+                    ?.takeIf(String::isNotBlank)
+                    ?.let(::add)
+            }
+    }
+    return candidates.firstOrNull(::isPlaylistBrowseId).orEmpty()
+}
+
+private fun isPlaylistBrowseId(value: String): Boolean =
+    value.startsWith("VL") || value.startsWith("PL") || value.startsWith("RD") || value.startsWith("OLAK")
+
+private fun JsonObject.visitObjects(action: (JsonObject) -> Unit) {
+    action(this)
+    values.forEach { value ->
+        when (value) {
+            is JsonObject -> value.visitObjects(action)
+            is JsonArray -> value.forEach { child -> (child as? JsonObject)?.visitObjects(action) }
+            else -> Unit
+        }
+    }
+}
+
+private fun parseTrackCount(text: String): Int? = Regex("([0-9][0-9,]*)")
+    .find(text)
+    ?.groupValues
+    ?.getOrNull(1)
+    ?.replace(",", "")
+    ?.toIntOrNull()
+
+internal fun normalizePlaylistBrowseId(value: String): String {
+    val trimmed = value.trim()
+    return when {
+        trimmed.isBlank() || trimmed.startsWith("VL") || trimmed.startsWith("FE") ||
+            trimmed.startsWith("MP") || trimmed.startsWith("RD") || trimmed.startsWith("OLAK") -> trimmed
+        else -> "VL$trimmed"
+    }
+}
+
+private fun findBrowseContinuation(root: JsonObject): String? {
+    root.objectValue("continuationContents")?.let(::findContinuationToken)?.let { return it }
+    val rendererNames = listOf(
+        "musicPlaylistShelfRenderer",
+        "musicPlaylistShelfContinuation",
+        "musicGridRenderer",
+        "gridRenderer"
+    )
+    rendererNames.forEach { rendererName ->
+        root.findObjectValueDeep(rendererName)?.let(::findContinuationToken)?.let { return it }
+    }
+    return null
+}
+
+private fun JsonObject.findObjectValueDeep(name: String): JsonObject? {
+    objectValue(name)?.let { return it }
+    values.forEach { value ->
+        when (value) {
+            is JsonObject -> value.findObjectValueDeep(name)?.let { return it }
+            is JsonArray -> value.forEach { child ->
+                (child as? JsonObject)?.findObjectValueDeep(name)?.let { return it }
+            }
+            else -> Unit
+        }
+    }
+    return null
+}
+
+private fun findContinuationToken(container: JsonObject): String? {
+    var token: String? = null
+    container.visitObjects { item ->
+        if (token != null) return@visitObjects
+        item.objectValue("continuationCommand")?.string("token")
+            ?.takeIf(String::isNotBlank)
+            ?.let { token = it }
+        item.objectValue("nextContinuationData")?.string("continuation")
+            ?.takeIf(String::isNotBlank)
+            ?.let { token = token ?: it }
+    }
+    return token
 }
 
 internal fun parseYouTubeMusicPlayableAudio(root: JsonObject, videoId: String): YouTubeAudioSource {

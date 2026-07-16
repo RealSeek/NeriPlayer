@@ -11,9 +11,9 @@ NeriPlayer 的 Windows x64 移植版，使用 Kotlin Multiplatform、Compose Mul
 | 本地音乐 | 已实现 | 单文件/文件夹递归导入，MP3、FLAC、WAV、M4A、AAC、OGG、Opus，sidecar 歌词/封面，持久化媒体库与队列 |
 | 播放器 | 已实现 | 播放/暂停、进度、音量、上一首/下一首、队列编辑、顺序/单曲循环/随机播放、失败刷新与自动跳过 |
 | 完整播放页 | 已实现 | 封面、完整控制、收藏/下载/队列、LRC/YRC 逐字歌词、翻译、音译、偏移、编辑与复制 |
-| 网易云音乐 | 已实现 | Cookie 导入、扫码登录、搜索、播放地址、YRC/音译歌词、收藏、歌单、下载、Bilibili 自动换源 |
-| Bilibili | 已实现 | 扫码登录、Cookie 导入、WBI 搜索、分 P、DASH/Dolby/FLAC 与 durl 回退 |
-| YouTube | 已实现 | Chrome 网页登录、结构化 AuthBundle、真实页面会话确认、NewPipe Extractor 搜索、音频流解析与临时地址自动刷新 |
+| 网易云音乐 | 已实现 | Cookie/扫码登录、推荐歌单、官方排行榜、用户歌单与详情、搜索、播放、歌词、收藏、下载、Bilibili 自动换源 |
+| Bilibili | 已实现 | 扫码/Cookie 登录、创建与收藏的收藏夹、视频合集与详情、WBI 搜索、分 P、DASH/Dolby/FLAC 与 durl 回退 |
+| YouTube | 已实现 | Chrome 网页登录、首页推荐、YouTube Music 资料库与歌单详情、Innertube 搜索/播放、临时地址自动刷新 |
 | 歌单与收藏 | 已实现 | 系统收藏、自建歌单创建/重命名/删除、跨来源加歌与移歌 |
 | 下载管理 | 已实现 | 进度、取消、重试、删除文件、临时文件隔离与恢复校验 |
 | 历史与统计 | 已实现 | 播放历史、播放次数、累计时长、日期统计 |
@@ -35,10 +35,10 @@ NeriPlayer 的 Windows x64 移植版，使用 Kotlin Multiplatform、Compose Mul
 
 ### 在线来源
 
-- 网易云音乐支持用户粘贴登录 Cookie，也支持二维码登录；Cookie 使用 Windows DPAPI 加密保存。
-- Bilibili 支持官方二维码扫码登录、手工 Cookie 导入和匿名搜索，能够解析分 P 及多种 DASH 音频质量；媒体请求自动携带所需来源请求头。
-- YouTube 使用本机 Google Chrome 的隔离临时资料完成 Google 登录；登录器保持 CDP 页面会话，采集作用域 Cookie、真实请求头、账号索引、Origin、UA 与 `ytcfg` 会话状态，并作为结构化 AuthBundle 加密保存。NewPipe Extractor 使用同一共享 Downloader 和动态 SAPISIDHASH，过期 URL 会按 `videoId` 自动刷新。
-- 三个平台的搜索结果都可直接播放、收藏、加入自建歌单或下载。
+- 网易云音乐支持用户粘贴登录 Cookie 和二维码登录；在线页可浏览匿名推荐歌单、官方排行榜、登录用户歌单及完整歌曲详情。
+- Bilibili 支持官方二维码扫码登录、手工 Cookie 导入和匿名搜索；登录后可浏览本人创建/收藏的收藏夹与视频合集，并展开合集内容。
+- YouTube 使用本机 Google Chrome 的隔离临时资料完成 Google 登录；登录后可浏览 YouTube Music 首页推荐、资料库歌单和歌单详情。登录器采集作用域 Cookie、真实请求头、账号索引、Origin、UA 与 `ytcfg` 会话状态，并作为结构化 AuthBundle 加密保存。
+- 三个平台的搜索与远端歌单歌曲都可播放、整单加入队列、收藏、加入自建歌单或下载；临时地址按稳定平台 ID 延迟解析和自动刷新。
 - 网易云没有返回可播放地址时会按歌名与歌手自动匹配 Bilibili 音源；远端播放失败会先刷新一次地址，再按队列策略跳过。
 
 ### 歌词、下载与音效
@@ -130,6 +130,7 @@ desktop/build/compose/binaries/main/portable/NeriPlayer-1.0.0-portable.zip
 ## 验证边界与已知限制
 
 - Bilibili 匿名真实“搜索 + 音频 URL”及官方二维码创建/首次轮询冒烟已通过；网易云认证与二维码流程也已做真实接口验证。
+- 网易云推荐、官方排行榜和榜单详情已通过真实匿名目录冒烟，当前响应为 10 个推荐、62 个榜单，首榜详情 99 首；三平台远端歌单结构、分页和详情解析均有自动测试。
 - YouTube Chrome 登录的动态页面 target、作用域 Cookie、请求头、页面会话、AuthBundle DPAPI 往返、旧 Cookie 载荷迁移和动态鉴权头已有自动测试；隔离 Chrome 的 CDP 建连、重连和清理冒烟也已通过。实际 Google 账号登录与播放仍需用户在可访问 YouTube 的网络中复验。
 - 本机已实际播放测试 MP3 和 WAV，并通过 Bilibili 匿名搜索与音频播放；一起听未入房页也已在宽窗口和 724 像素窄窗口中验收，双栏会正确切换为纵向布局，未发现控件重叠。
 - 实际安装 EXE/MSI 后的文件关联操作尚需在用户机器上复验；MSI 安装数据库已确认 MP3、FLAC、WAV、M4A、AAC、OGG、Opus 七种关联记录。

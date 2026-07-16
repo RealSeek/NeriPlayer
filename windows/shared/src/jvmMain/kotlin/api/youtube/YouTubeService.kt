@@ -34,6 +34,15 @@ data class YouTubeSearchVideo(
     val webpageUrl: String
 )
 
+data class YouTubeRemotePlaylist(
+    val browseId: String,
+    val playlistId: String,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String,
+    val trackCount: Int?
+)
+
 data class YouTubeAudioSource(
     val videoId: String,
     val title: String,
@@ -49,6 +58,9 @@ data class YouTubeAudioSource(
 internal interface YouTubeExtractorBackend : AutoCloseable {
     suspend fun search(keyword: String): List<YouTubeSearchVideo>
     suspend fun resolve(videoId: String): YouTubeAudioSource
+    suspend fun libraryPlaylists(): List<YouTubeRemotePlaylist> = emptyList()
+    suspend fun homePlaylists(limit: Int): List<YouTubeRemotePlaylist> = emptyList()
+    suspend fun playlistTracks(browseId: String): List<YouTubeSearchVideo> = emptyList()
     fun setAuth(auth: YouTubeAuthBundle)
     fun getAuth(): YouTubeAuthBundle
     suspend fun verifyLogin(): Boolean = getAuth().isUsable()
@@ -75,6 +87,21 @@ class YouTubeService internal constructor(
     suspend fun resolveBestAudio(videoId: String): Result<YouTubeAudioSource> = runCatching {
         require(videoId.isNotBlank()) { "YouTube videoId 为空" }
         backend.resolve(videoId)
+    }
+
+    suspend fun getLibraryPlaylists(): Result<List<YouTubeRemotePlaylist>> = runCatching {
+        check(hasLoginCookies()) { "请先登录 YouTube Music" }
+        backend.libraryPlaylists()
+    }
+
+    suspend fun getHomePlaylists(limit: Int = 24): Result<List<YouTubeRemotePlaylist>> = runCatching {
+        check(hasLoginCookies()) { "请先登录 YouTube Music" }
+        backend.homePlaylists(limit.coerceIn(1, 50))
+    }
+
+    suspend fun getPlaylistTracks(browseId: String): Result<List<YouTubeSearchVideo>> = runCatching {
+        require(browseId.isNotBlank()) { "YouTube Music 歌单 browseId 为空" }
+        backend.playlistTracks(browseId)
     }
 
     fun setAuth(auth: YouTubeAuthBundle) = backend.setAuth(auth.sanitized())
@@ -143,6 +170,15 @@ private class NewPipeYouTubeBackend : YouTubeExtractorBackend {
         )
     }
 
+    override suspend fun libraryPlaylists(): List<YouTubeRemotePlaylist> =
+        downloader.libraryPlaylists()
+
+    override suspend fun homePlaylists(limit: Int): List<YouTubeRemotePlaylist> =
+        downloader.homePlaylists(limit)
+
+    override suspend fun playlistTracks(browseId: String): List<YouTubeSearchVideo> =
+        downloader.playlistTracks(browseId)
+
     override fun setAuth(auth: YouTubeAuthBundle) = downloader.setAuth(auth)
 
     override fun getAuth(): YouTubeAuthBundle = downloader.getAuth()
@@ -185,6 +221,13 @@ private class YouTubeOkHttpDownloader : Downloader(), AutoCloseable {
     suspend fun searchMusic(keyword: String): List<YouTubeSearchVideo> = musicSearchClient.search(keyword)
 
     suspend fun resolveMusicAudio(videoId: String): YouTubeAudioSource = musicSearchClient.resolveAudio(videoId)
+
+    suspend fun libraryPlaylists(): List<YouTubeRemotePlaylist> = musicSearchClient.getLibraryPlaylists()
+
+    suspend fun homePlaylists(limit: Int): List<YouTubeRemotePlaylist> = musicSearchClient.getHomePlaylists(limit)
+
+    suspend fun playlistTracks(browseId: String): List<YouTubeSearchVideo> =
+        musicSearchClient.getPlaylistTracks(browseId)
 
     fun verifyLogin(): Boolean {
         if (!auth.hasLoginCookies()) return false

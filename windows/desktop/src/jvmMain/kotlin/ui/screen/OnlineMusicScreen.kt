@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Key
@@ -197,7 +197,7 @@ fun OnlineMusicScreen(
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
             )
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(songs, key = SongDetail::id) { song ->
+                itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -207,7 +207,14 @@ fun OnlineMusicScreen(
                                     errorMessage = null
                                     try {
                                         resolveSong(service, song, bilibiliFallbackService)
-                                            .onSuccess(playerManager::play)
+                                            .onSuccess { resolved ->
+                                                val queue = replaceResolvedQueueItem(
+                                                    songs.map(::neteaseSongSeed),
+                                                    index,
+                                                    resolved
+                                                )
+                                                playerManager.playQueue(queue, index)
+                                            }
                                             .onFailure { errorMessage = it.message ?: "无法播放此歌曲" }
                                     } finally {
                                         playingSongId = null
@@ -559,27 +566,55 @@ private suspend fun resolveSong(
 internal suspend fun refreshNeteaseSong(service: NeteaseService, song: SongItem): SongItem {
     val songId = song.audioId?.toLongOrNull() ?: song.matchedSongId?.toLongOrNull() ?: song.id
     return coroutineScope {
-        val detail = async { service.getSongDetail(songId).getOrNull() }
+        val needsMetadataRefresh = song.name.isBlank() || song.name == "未知歌曲" ||
+            song.artist.isBlank() || song.artist == "未知歌手" ||
+            song.album.isBlank() || song.album == "未知专辑" || song.coverUrl.isNullOrBlank()
+        val detail = if (needsMetadataRefresh) {
+            async { service.getSongDetail(songId).getOrNull() }
+        } else null
         val lyric = async { service.getLyric(songId).getOrNull() }
         val playable = service.getSongUrl(songId).getOrThrow()?.takeIf(service::isSongPlayable)
             ?: service.getSongDownloadUrl(songId, "exhigh").getOrThrow()?.takeIf(service::isSongPlayable)
             ?: error("网易云未返回可播放地址，歌曲可能需要会员或版权受限")
-        val lyricResult = lyric.await()
-        val detailResult = detail.await()
-        val lrcLib = if (lyricResult?.yrc?.lyric.isNullOrBlank() && lyricResult?.lrc?.lyric.isNullOrBlank()) {
-            LrcLibClient.find(
-                detailResult?.name ?: song.name,
-                detailResult?.ar?.joinToString(", ") { it.name } ?: song.artist,
-                detailResult?.dt ?: song.durationMs
-            )
-        } else null
-        mergeNeteaseSongMetadata(song, songId, playable, detailResult, lyricResult).let { resolved ->
-            resolved.copy(
-                matchedLyric = resolved.matchedLyric ?: lrcLib?.toDisplayLyrics(detailResult?.dt ?: song.durationMs),
-                originalLyric = resolved.originalLyric ?: lrcLib?.plainLyrics
-            )
+        val lyricResult = kotlinx.coroutines.withTimeoutOrNull(1_500L) { lyric.await() }
+            ?: lyric.cancel().let { null }
+        val detailResult = detail?.let { deferred ->
+            kotlinx.coroutines.withTimeoutOrNull(1_500L) { deferred.await() }
+                ?: deferred.cancel().let { null }
         }
+        mergeNeteaseSongMetadata(song, songId, playable, detailResult, lyricResult)
     }
+}
+
+internal suspend fun hydrateNeteaseSongLyrics(service: NeteaseService, song: SongItem): SongItem {
+    if (!song.matchedLyric.isNullOrBlank() || !song.originalLyric.isNullOrBlank()) return song
+    val songId = song.audioId?.toLongOrNull() ?: song.matchedSongId?.toLongOrNull() ?: song.id
+    val lyric = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+        service.getLyric(songId).getOrNull()
+    }
+    val resolvedLyric = lyric?.yrc?.lyric?.takeIf { it.isNotBlank() }
+        ?: lyric?.lrc?.lyric?.takeIf { it.isNotBlank() }
+    if (resolvedLyric != null) {
+        return song.copy(
+            matchedLyric = resolvedLyric,
+            matchedTranslatedLyric = lyric?.ytlrc?.lyric?.takeIf { it.isNotBlank() }
+                ?: lyric?.tlyric?.lyric?.takeIf { it.isNotBlank() },
+            matchedRomanizedLyric = lyric?.romalrc?.lyric?.takeIf { it.isNotBlank() },
+            matchedLyricSource = MusicPlatform.CLOUD_MUSIC,
+            matchedSongId = songId.toString()
+        )
+    }
+
+    val fallback = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+        LrcLibClient.find(song.name, song.artist, song.durationMs)
+    } ?: return song
+    val displayLyrics = fallback.toDisplayLyrics(song.durationMs) ?: return song
+    return song.copy(
+        matchedLyric = displayLyrics,
+        originalLyric = fallback.plainLyrics,
+        matchedLyricSource = MusicPlatform.CLOUD_MUSIC,
+        matchedSongId = songId.toString()
+    )
 }
 
 internal fun mergeNeteaseSongMetadata(

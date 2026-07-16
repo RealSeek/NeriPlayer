@@ -48,6 +48,7 @@ object NeteaseEndpoints {
     const val PLAYLIST_HIGHQUALITY_LIST = "/weapi/playlist/highquality/list"
     const val PLAYLIST_HIGHQUALITY_TAGS = "/api/playlist/highquality/tags"
     const val PERSONALIZED_PLAYLIST = "/weapi/personalized/playlist"
+    const val TOPLIST_DETAIL = "/weapi/toplist/detail"
     const val USER_PLAYLIST = "/weapi/user/playlist"
 
     // 专辑相关

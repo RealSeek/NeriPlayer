@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.*
 import api.bili.BiliService
 import api.youtube.YouTubeService
 import model.SongItem
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -32,6 +33,7 @@ class DesktopPlayerManager {
     private var progressUpdateJob: Job? = null
     private var playbackRequestId = 0L
     private var onlineSongResolver: (suspend (SongItem) -> SongItem)? = null
+    private val onlineResolutionJobs = ConcurrentHashMap<String, Deferred<SongItem>>()
     private var commandInterceptor: ((PlayerCommand) -> Boolean)? = null
     private val commandSuppressionDepth = AtomicInteger(0)
     private var basePlaybackSpeed = 1f
@@ -161,9 +163,21 @@ class DesktopPlayerManager {
         val resolver = onlineSongResolver
         if (song.requiresStreamRefresh() && resolver != null) {
             val requestId = ++playbackRequestId
-            updatePlaybackInfo { it.copy(playbackState = PlaybackState.STATE_PREPARING, currentIndex = index) }
+            val resolutionKey = song.onlineResolutionIdentity()
+            cancelOnlineResolutionsExcept(resolutionKey)
+            _currentSongFlow.value = song
+            updatePlaybackInfo {
+                it.copy(
+                    playbackState = PlaybackState.STATE_PREPARING,
+                    isPlaying = false,
+                    currentIndex = index,
+                    positionMs = startPositionMs.coerceAtLeast(0L),
+                    durationMs = song.durationMs.coerceAtLeast(0L)
+                )
+            }
+            val resolution = getOrStartOnlineResolution(resolutionKey, song, resolver)
             scope.launch {
-                runCatching { resolver(song) }
+                runCatching { resolution.await() }
                     .onSuccess { resolved ->
                         if (requestId != playbackRequestId || playbackQueue.currentIndexFlow.value != index) return@onSuccess
                         playbackQueue.updateAt(index, resolved)
@@ -178,8 +192,32 @@ class DesktopPlayerManager {
             }
             return
         }
+        cancelOnlineResolutionsExcept(null)
         playbackRequestId += 1L
         playResolvedSong(song, index, startPositionMs)
+    }
+
+    private fun getOrStartOnlineResolution(
+        key: String,
+        song: SongItem,
+        resolver: suspend (SongItem) -> SongItem
+    ): Deferred<SongItem> {
+        onlineResolutionJobs[key]?.let { return it }
+        val candidate = scope.async(start = CoroutineStart.LAZY) { resolver(song) }
+        val existing = onlineResolutionJobs.putIfAbsent(key, candidate)
+        if (existing != null) {
+            candidate.cancel()
+            return existing
+        }
+        candidate.invokeOnCompletion { onlineResolutionJobs.remove(key, candidate) }
+        candidate.start()
+        return candidate
+    }
+
+    private fun cancelOnlineResolutionsExcept(keepKey: String?) {
+        onlineResolutionJobs.entries.forEach { (key, job) ->
+            if (key != keepKey && onlineResolutionJobs.remove(key, job)) job.cancel()
+        }
     }
 
     private fun playResolvedSong(song: SongItem, index: Int, startPositionMs: Long) {
@@ -547,6 +585,7 @@ class DesktopPlayerManager {
      */
     fun release() {
         progressUpdateJob?.cancel()
+        cancelOnlineResolutionsExcept(null)
         scope.cancel()
 
         commandInterceptor = null
@@ -758,12 +797,29 @@ const val BILIBILI_CHANNEL_ID = "bilibili"
 const val YOUTUBE_CHANNEL_ID = "youtube"
 const val NETEASE_CHANNEL_ID = "netease"
 
+internal fun SongItem.isLegacyBilibiliSong(): Boolean {
+    if (!channelId.isNullOrBlank() || id <= 0L) return false
+    if (!localFilePath.isNullOrBlank() || !mediaUri.isNullOrBlank() || !streamUrl.isNullOrBlank()) return false
+    val albumHint = album.substringBefore('|').trim().let { platform ->
+        platform.equals("Bilibili", ignoreCase = true) || platform.equals("bili", ignoreCase = true)
+    }
+    val coverHint = coverUrl.orEmpty().let { url ->
+        url.contains("hdslb.com", ignoreCase = true) || url.contains("biliimg.com", ignoreCase = true)
+    }
+    return albumHint || coverHint
+}
+
 private fun SongItem.requiresStreamRefresh(nowMillis: Long = System.currentTimeMillis()): Boolean {
     val expiresAt = streamExpiresAt
-    return channelId in setOf(NETEASE_CHANNEL_ID, BILIBILI_CHANNEL_ID, YOUTUBE_CHANNEL_ID) && (
+    val isOnline = channelId in setOf(NETEASE_CHANNEL_ID, BILIBILI_CHANNEL_ID, YOUTUBE_CHANNEL_ID) ||
+        isLegacyBilibiliSong()
+    return isOnline && (
         streamUrl.isNullOrBlank() || expiresAt == null || expiresAt <= nowMillis + 60_000L
         )
 }
+
+private fun SongItem.onlineResolutionIdentity(): String =
+    sourceStableKey ?: "${channelId.orEmpty()}:${audioId.orEmpty()}:${id}:${albumId}"
 
 internal fun SongItem.playerDisplayName(): String =
     (customName ?: name).ifBlank { "未知歌曲" }

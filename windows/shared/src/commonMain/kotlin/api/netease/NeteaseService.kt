@@ -4,10 +4,20 @@ import io.ktor.http.URLBuilder
 import io.ktor.client.*
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /*
  * NeriPlayer - A unified Android player for streaming music and videos from multiple online platforms.
@@ -235,9 +245,32 @@ class NeteaseService(
      * 获取歌词
      */
     suspend fun getLyric(songId: Long): Result<LyricResponse> = runCatching {
-        val response = api.getLyric(songId)
-        json.decodeFromString(LyricResponse.serializer(), response)
+        val publicResult = runCatching {
+            val response = client.get("${NeteaseEndpoints.BASE_URL}/api/song/lyric") {
+                parameter("id", songId)
+                parameter("lv", -1)
+                parameter("tv", -1)
+                parameter("rv", -1)
+                parameter("yv", -1)
+                parameter("ytv", -1)
+                parameter("yrv", -1)
+                header(HttpHeaders.Referrer, NeteaseEndpoints.BASE_URL)
+                header(HttpHeaders.UserAgent, "Mozilla/5.0 NeriPlayer-Windows/1.0")
+            }.bodyAsText()
+            json.decodeFromString(LyricResponse.serializer(), response)
+        }
+        publicResult.getOrNull()?.takeIf { it.hasUsableLyric() }?.let { return@runCatching it }
+
+        val eapiResult = runCatching {
+            json.decodeFromString(LyricResponse.serializer(), api.getLyric(songId))
+        }
+        eapiResult.getOrNull()?.takeIf { it.hasUsableLyric() }
+            ?: publicResult.getOrNull()
+            ?: eapiResult.getOrThrow()
     }
+
+    private fun LyricResponse.hasUsableLyric(): Boolean =
+        !yrc?.lyric.isNullOrBlank() || !lrc?.lyric.isNullOrBlank()
 
     // ==================== 歌单 ====================
 
@@ -263,6 +296,32 @@ class NeteaseService(
             ?: throw Exception("Invalid user playlists response")
 
         playlists.map { json.decodeFromJsonElement(Playlist.serializer(), it) }
+    }
+
+    /**
+     * 获取个性化推荐歌单。登录态失效时由调用方决定是否提示重新登录。
+     */
+    suspend fun getRecommendedPlaylists(limit: Int = 30): Result<List<Playlist>> = runCatching {
+        val response = api.getRecommendedPlaylists(limit)
+        val root = json.parseToJsonElement(response).jsonObject
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        check(code == 200) { "推荐歌单获取失败：code=$code" }
+        root["result"]?.jsonArray.orEmpty().mapNotNull { element ->
+            parsePlaylistSummary(element.jsonObject, "picUrl")
+        }
+    }
+
+    /**
+     * 获取网易云官方排行榜。返回值与普通歌单共用详情加载流程。
+     */
+    suspend fun getToplists(): Result<List<Playlist>> = runCatching {
+        val response = api.getToplists()
+        val root = json.parseToJsonElement(response).jsonObject
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        check(code == 200) { "排行榜获取失败：code=$code" }
+        root["list"]?.jsonArray.orEmpty().mapNotNull { element ->
+            parsePlaylistSummary(element.jsonObject, "coverImgUrl")
+        }
     }
 
     // ==================== 喜欢 ====================
@@ -295,7 +354,9 @@ class NeteaseService(
      * 从歌曲详情提取艺术家名称
      */
     fun extractArtistNames(song: SongDetail): String {
-        return song.ar.joinToString(", ") { it.name }
+        return song.ar.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }
+            .joinToString(", ")
+            .ifBlank { "未知歌手" }
     }
 
     /**
@@ -310,6 +371,29 @@ class NeteaseService(
      */
     fun getCoverUrl(url: String?, size: Int = 512): String? {
         return buildNeteaseCoverUrl(url, size)
+    }
+
+    private fun parsePlaylistSummary(item: JsonObject, primaryCoverField: String): Playlist? {
+        val id = item["id"]?.jsonPrimitive?.longOrNull ?: return null
+        val name = item["name"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
+        val creator = item["creator"]?.let { creatorElement ->
+            runCatching { json.decodeFromJsonElement(Creator.serializer(), creatorElement) }.getOrNull()
+        }
+        return Playlist(
+            id = id,
+            name = name,
+            coverImgUrl = item[primaryCoverField]?.jsonPrimitive?.contentOrNull
+                ?: item["coverImgUrl"]?.jsonPrimitive?.contentOrNull
+                ?: item["picUrl"]?.jsonPrimitive?.contentOrNull,
+            creator = creator,
+            subscribed = item["subscribed"]?.jsonPrimitive?.booleanOrNull ?: false,
+            trackCount = item["trackCount"]?.jsonPrimitive?.intOrNull ?: 0,
+            userId = item["userId"]?.jsonPrimitive?.longOrNull ?: creator?.userId ?: 0L,
+            playCount = item["playCount"]?.jsonPrimitive?.longOrNull ?: 0L,
+            bookCount = item["bookCount"]?.jsonPrimitive?.longOrNull ?: 0L,
+            specialType = item["specialType"]?.jsonPrimitive?.intOrNull ?: 0,
+            description = item["description"]?.jsonPrimitive?.contentOrNull
+        )
     }
 }
 

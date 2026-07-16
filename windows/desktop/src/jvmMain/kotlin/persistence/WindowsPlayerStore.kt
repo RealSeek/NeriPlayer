@@ -71,6 +71,7 @@ data class PlaybackStatsSnapshot(
 @Serializable
 data class AudioSettings(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val volume: Int = 100,
     val speed: Float = 1f,
     val equalizerEnabled: Boolean = false,
     val equalizerBands: List<Float> = List(10) { 0f },
@@ -131,9 +132,9 @@ data class SyncSettings(
     val provider: SyncProviderType = SyncProviderType.GITHUB,
     val deviceId: String,
     val githubOwner: String = "",
-    val githubRepository: String = "",
+    val githubRepository: String = "neriplayer-backup",
     val githubBranch: String = "main",
-    val githubPath: String = "neriplayer/library.json",
+    val githubPath: String = "backup.json",
     val githubToken: String = "",
     val webDavServerUrl: String = "",
     val webDavPath: String = "neriplayer/library.json",
@@ -226,6 +227,7 @@ class WindowsPlayerStore(
     fun loadAudioSettings(): AudioSettings = synchronized(lock) {
         val loaded = readSnapshot(rootDirectory.resolve(AUDIO_SETTINGS_FILE), AudioSettings())
         loaded.copy(
+            volume = loaded.volume.coerceIn(0, 100),
             speed = loaded.speed.coerceIn(0.25f, 4f),
             equalizerBands = loaded.equalizerBands.take(10).map { it.coerceIn(-20f, 20f) }
                 .let { it + List((10 - it.size).coerceAtLeast(0)) { 0f } }
@@ -411,7 +413,18 @@ class WindowsPlayerStore(
             val snapshot = readSnapshot(path, ProtectedCookieSnapshot())
             if (snapshot.protectedPayload.isBlank()) return@synchronized null
             val plainText = credentialProtector.unprotect(snapshot.protectedPayload)
-            json.decodeFromString<SyncSettings>(plainText)
+            json.decodeFromString<SyncSettings>(plainText).let { settings ->
+                val normalized = if (settings.provider == SyncProviderType.GITHUB) {
+                    settings.copy(
+                        githubRepository = settings.githubRepository.ifBlank { "neriplayer-backup" },
+                        githubPath = "backup.json"
+                    )
+                } else {
+                    settings
+                }
+                if (normalized != settings) saveSyncSettings(normalized)
+                normalized
+            }
         } catch (_: Exception) {
             preserveCorruptFile(path)
             null

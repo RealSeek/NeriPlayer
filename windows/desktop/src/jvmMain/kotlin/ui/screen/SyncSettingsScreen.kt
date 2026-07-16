@@ -75,38 +75,6 @@ fun SyncSettingsScreen(
         Spacer(Modifier.size(16.dp))
 
         if (draft.provider == SyncProviderType.GITHUB) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = draft.githubOwner,
-                    onValueChange = { draft = draft.copy(githubOwner = it) },
-                    label = { Text("Owner") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = draft.githubRepository,
-                    onValueChange = { draft = draft.copy(githubRepository = it) },
-                    label = { Text("Repository") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = draft.githubBranch,
-                    onValueChange = { draft = draft.copy(githubBranch = it) },
-                    label = { Text("Branch") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.35f)
-                )
-                OutlinedTextField(
-                    value = draft.githubPath,
-                    onValueChange = { draft = draft.copy(githubPath = it) },
-                    label = { Text("远端文件路径") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.65f)
-                )
-            }
             OutlinedTextField(
                 value = draft.githubToken,
                 onValueChange = { draft = draft.copy(githubToken = it) },
@@ -114,6 +82,16 @@ fun SyncSettingsScreen(
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                if (draft.githubOwner.isNotBlank()) {
+                    "同步仓库：${draft.githubOwner}/${draft.githubRepository}（自动管理）"
+                } else {
+                    "验证 Token 后会自动创建或复用私有仓库 neriplayer-backup"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
             )
         } else {
             OutlinedTextField(
@@ -151,13 +129,27 @@ fun SyncSettingsScreen(
 
         Spacer(Modifier.size(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { scope.launch { onSave(draft); statusMessage = "配置已保存" } }) {
+            OutlinedButton(onClick = {
+                scope.launch {
+                    runCatching { onSave(draft) }
+                        .onSuccess {
+                            statusIsError = false
+                            statusMessage = "配置已保存"
+                        }
+                        .onFailure {
+                            statusIsError = true
+                            statusMessage = it.message ?: "配置保存失败"
+                        }
+                }
+            }) {
                 Icon(Icons.Default.Save, contentDescription = null)
                 Spacer(Modifier.size(8.dp))
                 Text("保存配置")
             }
             Button(
-                enabled = !isSyncing,
+                enabled = !isSyncing && (
+                    draft.provider != SyncProviderType.GITHUB || draft.githubToken.isNotBlank()
+                ),
                 onClick = {
                     scope.launch {
                         isSyncing = true

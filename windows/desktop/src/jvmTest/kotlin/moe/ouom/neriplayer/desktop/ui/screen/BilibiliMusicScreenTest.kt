@@ -1,13 +1,16 @@
 package moe.ouom.neriplayer.desktop.ui.screen
 
 import api.bili.BiliService
+import api.bili.BiliAudioSource
 import api.bili.BiliSearchVideo
 import model.SongItem
 import player.BILIBILI_CHANNEL_ID
+import player.isLegacyBilibiliSong
 import player.playerMediaOptions
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class BilibiliMusicScreenTest {
     @Test
@@ -55,5 +58,41 @@ class BilibiliMusicScreenTest {
         )
 
         assertEquals("BV2", selectBilibiliFallbackCandidate(candidates, song)?.bvid)
+    }
+
+    @Test
+    fun `Bilibili 音频解析完成后无需等待歌词即可播放`() {
+        val video = BiliSearchVideo(3L, "BV3", "测试歌曲", "测试 UP", "https://cover.test/3", 180)
+        val source = BiliAudioSource(
+            bvid = "BV3",
+            cid = 30L,
+            partTitle = "测试歌曲",
+            url = "https://audio.test/3.m4s",
+            backupUrls = emptyList(),
+            bitrateKbps = 192,
+            mimeType = "audio/mp4"
+        )
+
+        val song = video.toPlayableSong(source)
+
+        assertEquals(source.url, song.streamUrl)
+        assertEquals("bilibili:BV3:30", song.sourceStableKey)
+        assertNull(song.matchedLyric)
+        assertNull(song.originalLyric)
+    }
+
+    @Test
+    fun `旧安卓同步的 Bilibili 歌曲会进入在线解析`() {
+        val song = SongItem(
+            id = 115551380707966L,
+            name = "旧同步歌曲",
+            artist = "测试 UP",
+            album = "Bilibili",
+            albumId = 0L,
+            durationMs = 180_000L,
+            coverUrl = "https://i2.hdslb.com/cover.jpg"
+        )
+
+        assertEquals(true, song.isLegacyBilibiliSong())
     }
 }

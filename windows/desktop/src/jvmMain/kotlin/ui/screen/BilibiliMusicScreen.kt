@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -185,13 +185,20 @@ fun BilibiliMusicScreen(
                 modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
             )
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(videos, key = BiliSearchVideo::bvid) { video ->
+                itemsIndexed(videos, key = { _, video -> video.bvid }) { index, video ->
                     val busy = busyVideoId == video.bvid
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = playerReady && busyVideoId == null) {
-                                resolveAndRun(video, playerManager::play)
+                                resolveAndRun(video) { resolved ->
+                                    val queue = replaceResolvedQueueItem(
+                                        videos.map(::bilibiliSongSeed),
+                                        index,
+                                        resolved
+                                    )
+                                    playerManager.playQueue(queue, index)
+                                }
                             }
                             .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -224,7 +231,16 @@ fun BilibiliMusicScreen(
                             }
                             IconButton(
                                 enabled = playerReady && busyVideoId == null,
-                                onClick = { resolveAndRun(video, playerManager::play) }
+                                onClick = {
+                                    resolveAndRun(video) { resolved ->
+                                        val queue = replaceResolvedQueueItem(
+                                            videos.map(::bilibiliSongSeed),
+                                            index,
+                                            resolved
+                                        )
+                                        playerManager.playQueue(queue, index)
+                                    }
+                                }
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = "播放")
                             }
@@ -393,22 +409,52 @@ internal suspend fun resolveBilibiliSong(
     video: BiliSearchVideo
 ): Result<SongItem> = runCatching {
     val source = service.resolveBestAudio(video).getOrThrow()
-    val lyrics = LrcLibClient.find(
-        source.partTitle.ifBlank { video.title },
-        video.author,
-        video.durationSec * 1_000L
-    )
+    video.toPlayableSong(source)
+}
+
+internal fun BiliSearchVideo.toPlayableSong(source: api.bili.BiliAudioSource): SongItem =
     SongItem(
-        id = video.aid,
-        name = source.partTitle.ifBlank { video.title },
-        artist = video.author.ifBlank { "未知 UP 主" },
+        id = aid,
+        name = source.partTitle.ifBlank { title },
+        artist = author.ifBlank { "未知 UP 主" },
         album = "Bilibili",
         albumId = 0L,
-        durationMs = video.durationSec * 1_000L,
-        coverUrl = video.coverUrl.takeIf { it.isNotBlank() },
-        matchedLyric = lyrics?.toDisplayLyrics(video.durationSec * 1_000L),
-        originalLyric = lyrics?.plainLyrics,
+        durationMs = durationSec * 1_000L,
+        coverUrl = coverUrl.takeIf { it.isNotBlank() },
         matchedLyricSource = MusicPlatform.BILIBILI,
+        channelId = BILIBILI_CHANNEL_ID,
+        audioId = bvid,
+        subAudioId = source.cid.toString(),
+        sourceStableKey = "bilibili:$bvid:${source.cid}",
+        streamUrl = source.url,
+        streamMimeType = source.mimeType,
+        streamExpiresAt = parseBilibiliExpiry(source.url) ?: System.currentTimeMillis() + 30 * 60_000L
+    )
+
+internal suspend fun refreshBilibiliSong(service: BiliService, song: SongItem): SongItem {
+    val storedSourceId = song.audioId?.takeIf { it.isNotBlank() }
+        ?: song.sourceStableKey?.substringAfter("bilibili:", "")?.substringBefore(':')?.takeIf { it.isNotBlank() }
+    val storedBvid = storedSourceId?.takeIf { it.startsWith("BV", ignoreCase = true) }
+    val video = if (storedBvid != null) {
+        BiliSearchVideo(
+            aid = song.id,
+            bvid = storedBvid,
+            title = song.name,
+            author = song.artist,
+            coverUrl = song.coverUrl.orEmpty(),
+            durationSec = (song.durationMs / 1_000L).toInt()
+        )
+    } else {
+        val aid = storedSourceId?.toLongOrNull()?.takeIf { it > 0L }
+            ?: song.id.takeIf { it > 0L }
+            ?: error("Bilibili 歌曲缺少 aid 或 bvid")
+        service.resolveVideoByAid(aid).getOrThrow()
+    }
+    val source = service.resolveBestAudio(video).getOrThrow()
+    return song.copy(
+        name = video.title.ifBlank { song.name },
+        artist = video.author.ifBlank { song.artist },
+        coverUrl = video.coverUrl.takeIf { it.isNotBlank() } ?: song.coverUrl,
         channelId = BILIBILI_CHANNEL_ID,
         audioId = video.bvid,
         subAudioId = source.cid.toString(),
@@ -419,32 +465,16 @@ internal suspend fun resolveBilibiliSong(
     )
 }
 
-internal suspend fun refreshBilibiliSong(service: BiliService, song: SongItem): SongItem {
-    val bvid = song.audioId?.takeIf { it.isNotBlank() }
-        ?: song.sourceStableKey?.substringAfter("bilibili:", "")?.substringBefore(':')?.takeIf { it.isNotBlank() }
-        ?: error("Bilibili 歌曲缺少 bvid")
-    val video = BiliSearchVideo(
-        aid = song.id,
-        bvid = bvid,
-        title = song.name,
-        author = song.artist,
-        coverUrl = song.coverUrl.orEmpty(),
-        durationSec = (song.durationMs / 1_000L).toInt()
-    )
-    val source = service.resolveBestAudio(video).getOrThrow()
-    val lyrics = if (song.matchedLyric.isNullOrBlank()) {
+internal suspend fun hydrateBilibiliSongLyrics(song: SongItem): SongItem {
+    if (!song.matchedLyric.isNullOrBlank() || !song.originalLyric.isNullOrBlank()) return song
+    val fallback = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
         LrcLibClient.find(song.name, song.artist, song.durationMs)
-    } else null
+    } ?: return song
+    val displayLyrics = fallback.toDisplayLyrics(song.durationMs) ?: return song
     return song.copy(
-        channelId = BILIBILI_CHANNEL_ID,
-        audioId = bvid,
-        subAudioId = source.cid.toString(),
-        sourceStableKey = "bilibili:$bvid:${source.cid}",
-        streamUrl = source.url,
-        streamMimeType = source.mimeType,
-        streamExpiresAt = parseBilibiliExpiry(source.url) ?: System.currentTimeMillis() + 30 * 60_000L,
-        matchedLyric = song.matchedLyric ?: lyrics?.toDisplayLyrics(song.durationMs),
-        originalLyric = song.originalLyric ?: lyrics?.plainLyrics
+        matchedLyric = displayLyrics,
+        originalLyric = fallback.plainLyrics,
+        matchedLyricSource = MusicPlatform.BILIBILI
     )
 }
 
@@ -457,6 +487,7 @@ internal suspend fun fallbackNeteaseSongToBilibili(service: BiliService, song: S
         channelId = BILIBILI_CHANNEL_ID,
         audioId = selected.bvid,
         subAudioId = source.cid.toString(),
+        sourceStableKey = "bilibili:${selected.bvid}:${source.cid}",
         streamUrl = source.url,
         streamMimeType = source.mimeType,
         streamExpiresAt = parseBilibiliExpiry(source.url) ?: System.currentTimeMillis() + 30 * 60_000L

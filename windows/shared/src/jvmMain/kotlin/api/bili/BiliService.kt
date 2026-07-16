@@ -31,6 +31,22 @@ data class BiliSearchVideo(
     val durationSec: Int
 )
 
+enum class BiliRemotePlaylistKind {
+    CREATED_FAVORITE,
+    COLLECTED_FAVORITE,
+    COLLECTION
+}
+
+data class BiliRemotePlaylist(
+    val id: Long,
+    val mid: Long,
+    val title: String,
+    val coverUrl: String,
+    val subtitle: String,
+    val itemCount: Int,
+    val kind: BiliRemotePlaylistKind
+)
+
 data class BiliAudioSource(
     val bvid: String,
     val cid: Long,
@@ -145,6 +161,126 @@ class BiliService(
         }
     }
 
+    /**
+     * 获取登录用户创建与收藏的收藏夹，以及收藏的视频合集。
+     */
+    suspend fun getLibraryPlaylists(): Result<List<BiliRemotePlaylist>> = runCatching {
+        val mid = resolveCurrentUserMid()
+        val createdRoot = requestJson(
+            buildUrl(
+                FAV_FOLDER_CREATED_LIST_ALL,
+                mapOf("up_mid" to mid.toString(), "web_location" to "333.1387")
+            )
+        )
+        checkApiCode(createdRoot, "Bilibili 创建收藏夹获取失败")
+        val created = parseRemotePlaylists(
+            createdRoot["data"].asObjectOrNull()?.get("list").asArrayOrNull(),
+            BiliRemotePlaylistKind.CREATED_FAVORITE
+        )
+
+        val collected = mutableListOf<BiliRemotePlaylist>()
+        var page = 1
+        while (page <= MAX_LIBRARY_PAGES) {
+            val root = requestJson(
+                buildUrl(
+                    FAV_FOLDER_COLLECTED_LIST,
+                    mapOf(
+                        "up_mid" to mid.toString(),
+                        "pn" to page.toString(),
+                        "ps" to LIBRARY_PAGE_SIZE.toString(),
+                        "platform" to "web"
+                    )
+                )
+            )
+            checkApiCode(root, "Bilibili 收藏夹获取失败")
+            val data = root["data"].asObjectOrNull()
+            val items = parseRemotePlaylists(
+                data?.get("list").asArrayOrNull(),
+                BiliRemotePlaylistKind.COLLECTED_FAVORITE
+            )
+            collected += items
+            val hasMore = data?.get("has_more").booleanLike()
+                ?: (items.size >= LIBRARY_PAGE_SIZE)
+            if (!hasMore || items.isEmpty()) break
+            page++
+        }
+
+        (created + collected).distinctBy { "${it.kind}:${it.id}" }
+    }
+
+    /**
+     * 获取收藏夹或视频合集内的全部可播放视频。
+     */
+    suspend fun getPlaylistVideos(playlist: BiliRemotePlaylist): Result<List<BiliSearchVideo>> = runCatching {
+        if (playlist.kind == BiliRemotePlaylistKind.COLLECTION) {
+            return@runCatching fetchCollectionVideos(playlist.mid, playlist.id)
+        }
+
+        val videos = mutableListOf<BiliSearchVideo>()
+        var page = 1
+        while (page <= MAX_CONTENT_PAGES) {
+            val root = requestJson(
+                buildUrl(
+                    FAV_RESOURCE_LIST,
+                    mapOf(
+                        "media_id" to playlist.id.toString(),
+                        "pn" to page.toString(),
+                        "ps" to CONTENT_PAGE_SIZE.toString(),
+                        "order" to "mtime",
+                        "platform" to "web"
+                    )
+                )
+            )
+            checkApiCode(root, "Bilibili 收藏夹内容获取失败")
+            val data = root["data"].asObjectOrNull()
+            val medias = data?.get("medias").asArrayOrNull().orEmpty()
+            medias.forEach { element ->
+                val item = element.asObjectOrNull() ?: return@forEach
+                val type = item["type"].intOrNull() ?: 0
+                if (type == 21) {
+                    val seasonId = item["id"].longOrNull() ?: return@forEach
+                    val ownerMid = item["upper"].asObjectOrNull()?.get("mid").longOrNull() ?: 0L
+                    if (ownerMid > 0L) videos += fetchCollectionVideos(ownerMid, seasonId)
+                    return@forEach
+                }
+                val bvid = item["bvid"].contentOrNull()
+                    ?: item["bv_id"].contentOrNull()
+                    ?: return@forEach
+                val upper = item["upper"].asObjectOrNull()
+                videos += BiliSearchVideo(
+                    aid = item["id"].longOrNull() ?: 0L,
+                    bvid = bvid,
+                    title = item["title"].contentOrNull().orEmpty().ifBlank { "未命名视频" },
+                    author = upper?.get("name").contentOrNull().orEmpty().ifBlank { "未知 UP 主" },
+                    coverUrl = ensureHttps(item["cover"].contentOrNull()),
+                    durationSec = item["duration"].intOrNull() ?: 0
+                )
+            }
+            val hasMore = data?.get("has_more").booleanLike()
+                ?: (medias.size >= CONTENT_PAGE_SIZE)
+            if (!hasMore || medias.isEmpty()) break
+            page++
+        }
+        videos.distinctBy(BiliSearchVideo::bvid)
+    }
+
+    suspend fun resolveVideoByAid(aid: Long): Result<BiliSearchVideo> = runCatching {
+        require(aid > 0L) { "Bilibili aid 无效" }
+        val root = requestJson("$VIEW_URL?aid=$aid")
+        checkApiCode(root, "Bilibili 视频信息获取失败")
+        val data = root["data"].asObjectOrNull() ?: error("视频信息响应缺少 data")
+        val owner = data["owner"].asObjectOrNull()
+        BiliSearchVideo(
+            aid = data["aid"].longOrNull() ?: aid,
+            bvid = data["bvid"].contentOrNull()?.takeIf { it.isNotBlank() }
+                ?: error("视频信息缺少 bvid"),
+            title = data["title"].contentOrNull().orEmpty().ifBlank { "未命名视频" },
+            author = owner?.get("name").contentOrNull().orEmpty().ifBlank { "未知 UP 主" },
+            coverUrl = ensureHttps(data["pic"].contentOrNull()),
+            durationSec = data["duration"].intOrNull() ?: 0
+        )
+    }
+
     suspend fun resolveBestAudio(video: BiliSearchVideo): Result<BiliAudioSource> = runCatching {
         val pageRoot = requestJson("$PAGE_LIST_URL?bvid=${encode(video.bvid)}")
         checkApiCode(pageRoot, "Bilibili 分 P 获取失败")
@@ -213,6 +349,97 @@ class BiliService(
         }
         val wRid = md5(query + mixinKey)
         return "$baseUrl?$query&w_rid=$wRid"
+    }
+
+    private suspend fun resolveCurrentUserMid(): Long {
+        cookies["DedeUserID"]?.toLongOrNull()?.takeIf { it > 0L }?.let { return it }
+        val root = requestJson(NAV_URL)
+        checkApiCode(root, "Bilibili 用户信息获取失败")
+        return root["data"].asObjectOrNull()?.get("mid").longOrNull()?.takeIf { it > 0L }
+            ?: error("Bilibili 登录会话未返回用户 UID")
+    }
+
+    private fun parseRemotePlaylists(
+        items: JsonArray?,
+        fallbackKind: BiliRemotePlaylistKind
+    ): List<BiliRemotePlaylist> = items.orEmpty().mapNotNull { element ->
+        val item = element.asObjectOrNull() ?: return@mapNotNull null
+        val id = item["id"].longOrNull()
+            ?: item["media_id"].longOrNull()
+            ?: return@mapNotNull null
+        val itemType = item["type"].intOrNull() ?: 11
+        val upper = item["upper"].asObjectOrNull()
+        val kind = if (itemType == 21) BiliRemotePlaylistKind.COLLECTION else fallbackKind
+        BiliRemotePlaylist(
+            id = id,
+            mid = item["mid"].longOrNull()
+                ?: upper?.get("mid").longOrNull()
+                ?: cookies["DedeUserID"]?.toLongOrNull()
+                ?: 0L,
+            title = item["title"].contentOrNull().orEmpty().ifBlank { "未命名收藏夹" },
+            coverUrl = ensureHttps(item["cover"].contentOrNull()),
+            subtitle = upper?.get("name").contentOrNull().orEmpty().ifBlank {
+                when (kind) {
+                    BiliRemotePlaylistKind.CREATED_FAVORITE -> "我创建的收藏夹"
+                    BiliRemotePlaylistKind.COLLECTED_FAVORITE -> "我收藏的收藏夹"
+                    BiliRemotePlaylistKind.COLLECTION -> "视频合集"
+                }
+            },
+            itemCount = item["media_count"].intOrNull()
+                ?: item["count"].intOrNull()
+                ?: 0,
+            kind = kind
+        )
+    }
+
+    private suspend fun fetchCollectionVideos(mid: Long, seasonId: Long): List<BiliSearchVideo> {
+        require(mid > 0L) { "Bilibili 合集缺少 UP 主 mid" }
+        val videos = mutableListOf<BiliSearchVideo>()
+        var page = 1
+        var total: Int? = null
+        while (page <= MAX_CONTENT_PAGES && (total == null || videos.size < total)) {
+            val root = requestJson(
+                signWbiUrl(
+                    COLLECTION_ARCHIVES_URL,
+                    mapOf(
+                        "mid" to mid.toString(),
+                        "season_id" to seasonId.toString(),
+                        "sort_reverse" to "false",
+                        "page_num" to page.toString(),
+                        "page_size" to CONTENT_PAGE_SIZE.toString(),
+                        "web_location" to "333.999"
+                    )
+                )
+            )
+            checkApiCode(root, "Bilibili 合集内容获取失败")
+            val data = root["data"].asObjectOrNull()
+            total = data?.get("page").asObjectOrNull()?.get("total").intOrNull()
+                ?: data?.get("meta").asObjectOrNull()?.get("total").intOrNull()
+            val archives = data?.get("archives").asArrayOrNull().orEmpty()
+            archives.forEach { element ->
+                val item = element.asObjectOrNull() ?: return@forEach
+                val bvid = item["bvid"].contentOrNull()?.takeIf(String::isNotBlank) ?: return@forEach
+                videos += BiliSearchVideo(
+                    aid = item["aid"].longOrNull() ?: 0L,
+                    bvid = bvid,
+                    title = item["title"].contentOrNull().orEmpty().ifBlank { "未命名视频" },
+                    author = item["owner"].asObjectOrNull()?.get("name").contentOrNull().orEmpty()
+                        .ifBlank { "未知 UP 主" },
+                    coverUrl = ensureHttps(item["pic"].contentOrNull()),
+                    durationSec = item["duration"].intOrNull() ?: 0
+                )
+            }
+            if (archives.isEmpty() || archives.size < CONTENT_PAGE_SIZE || (total != null && videos.size >= total)) break
+            page++
+        }
+        return videos.distinctBy(BiliSearchVideo::bvid)
+    }
+
+    private fun buildUrl(baseUrl: String, params: Map<String, String>): String {
+        if (params.isEmpty()) return baseUrl
+        return "$baseUrl?" + params.entries.joinToString("&") { (name, value) ->
+            "${encode(name)}=${encode(value)}"
+        }
     }
 
     private suspend fun fetchMixinKey(): String {
@@ -313,6 +540,14 @@ class BiliService(
 
     private fun JsonElement?.intOrNull(): Int? = (this as? JsonPrimitive)?.intOrNull
 
+    private fun JsonElement?.booleanLike(): Boolean? = contentOrNull()?.trim()?.lowercase()?.let { value ->
+        when (value) {
+            "true", "1" -> true
+            "false", "0" -> false
+            else -> null
+        }
+    }
+
     private data class AudioCandidate(
         val url: String,
         val backupUrls: List<String>,
@@ -328,8 +563,17 @@ class BiliService(
         private const val QR_POLL_URL = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
         private const val NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
         private const val SEARCH_URL = "https://api.bilibili.com/x/web-interface/wbi/search/type"
+        private const val VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
+        private const val FAV_FOLDER_CREATED_LIST_ALL = "https://api.bilibili.com/x/v3/fav/folder/created/list-all"
+        private const val FAV_FOLDER_COLLECTED_LIST = "https://api.bilibili.com/x/v3/fav/folder/collected/list"
+        private const val FAV_RESOURCE_LIST = "https://api.bilibili.com/x/v3/fav/resource/list"
+        private const val COLLECTION_ARCHIVES_URL = "https://api.bilibili.com/x/polymer/web-space/seasons_archives_list"
         private const val PAGE_LIST_URL = "https://api.bilibili.com/x/player/pagelist"
         private const val PLAY_URL = "https://api.bilibili.com/x/player/wbi/playurl"
+        private const val LIBRARY_PAGE_SIZE = 50
+        private const val CONTENT_PAGE_SIZE = 20
+        private const val MAX_LIBRARY_PAGES = 20
+        private const val MAX_CONTENT_PAGES = 100
         private val MIXIN_INDEX = intArrayOf(
             46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
             27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,

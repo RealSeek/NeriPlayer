@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -177,11 +177,18 @@ fun YouTubeMusicScreen(
         } else {
             Text("找到 ${videos.size} 个结果", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
             LazyColumn(Modifier.fillMaxSize()) {
-                items(videos, key = YouTubeSearchVideo::videoId) { video ->
+                itemsIndexed(videos, key = { _, video -> video.videoId }) { index, video ->
                     val busy = busyVideoId == video.videoId
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable(enabled = playerReady && busyVideoId == null) {
-                            resolveAndRun(video, playerManager::play)
+                            resolveAndRun(video) { resolved ->
+                                val queue = replaceResolvedQueueItem(
+                                    videos.map(::youtubeSongSeed),
+                                    index,
+                                    resolved
+                                )
+                                playerManager.playQueue(queue, index)
+                            }
                         }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -202,7 +209,19 @@ fun YouTubeMusicScreen(
                             IconButton(onClick = { resolveAndRun(video) { pendingPlaylistSong = it } }) {
                                 Icon(Icons.Default.PlaylistAdd, contentDescription = "加入歌单")
                             }
-                            IconButton(enabled = playerReady, onClick = { resolveAndRun(video, playerManager::play) }) {
+                            IconButton(
+                                enabled = playerReady,
+                                onClick = {
+                                    resolveAndRun(video) { resolved ->
+                                        val queue = replaceResolvedQueueItem(
+                                            videos.map(::youtubeSongSeed),
+                                            index,
+                                            resolved
+                                        )
+                                        playerManager.playQueue(queue, index)
+                                    }
+                                }
+                            ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = "播放")
                             }
                             IconButton(onClick = { resolveAndRun(video, onFavoriteSong) }) {
@@ -322,43 +341,32 @@ internal fun parseYouTubeCookies(raw: String): Map<String, String> = raw.trim().
 internal suspend fun resolveYouTubeSong(service: YouTubeService, video: YouTubeSearchVideo): Result<SongItem> =
     runCatching {
         val source = service.resolveBestAudio(video.videoId).getOrThrow()
-        val lyrics = LrcLibClient.find(
-            source.title.ifBlank { video.title },
-            source.uploader.ifBlank { video.uploader },
-            source.durationMs.takeIf { it > 0L } ?: video.durationSec * 1_000L
-        )
+        video.toPlayableSong(source)
+    }
+
+internal fun YouTubeSearchVideo.toPlayableSong(source: api.youtube.YouTubeAudioSource): SongItem =
         SongItem(
-            id = stableYouTubeSongId(video.videoId),
-            name = source.title.ifBlank { video.title },
-            artist = source.uploader.ifBlank { video.uploader },
+            id = stableYouTubeSongId(videoId),
+            name = source.title.ifBlank { title },
+            artist = source.uploader.ifBlank { uploader },
             album = "YouTube",
             albumId = 0L,
-            durationMs = source.durationMs.takeIf { it > 0L } ?: video.durationSec * 1_000L,
-            coverUrl = source.coverUrl.takeIf { it.isNotBlank() } ?: video.coverUrl.takeIf { it.isNotBlank() },
-            matchedLyric = lyrics?.toDisplayLyrics(source.durationMs.takeIf { it > 0L } ?: video.durationSec * 1_000L),
-            originalLyric = lyrics?.plainLyrics,
+            durationMs = source.durationMs.takeIf { it > 0L } ?: durationSec * 1_000L,
+            coverUrl = source.coverUrl.takeIf { it.isNotBlank() } ?: coverUrl.takeIf { it.isNotBlank() },
             matchedLyricSource = MusicPlatform.YOUTUBE,
             channelId = YOUTUBE_CHANNEL_ID,
-            audioId = video.videoId,
-            sourceStableKey = "youtube:${video.videoId}",
+            audioId = videoId,
+            sourceStableKey = "youtube:$videoId",
             streamUrl = source.url,
             streamMimeType = source.mimeType,
             streamExpiresAt = source.expiresAt ?: System.currentTimeMillis() + 30 * 60_000L
         )
-    }
 
 internal suspend fun refreshYouTubeSong(service: YouTubeService, song: SongItem): SongItem {
     val videoId = song.audioId?.takeIf { it.isNotBlank() }
         ?: song.sourceStableKey?.removePrefix("youtube:")?.takeIf { it.isNotBlank() }
         ?: error("YouTube 歌曲缺少 videoId")
     val source = service.resolveBestAudio(videoId).getOrThrow()
-    val lyrics = if (song.matchedLyric.isNullOrBlank()) {
-        LrcLibClient.find(
-            source.title.ifBlank { song.name },
-            source.uploader.ifBlank { song.artist },
-            source.durationMs.takeIf { it > 0L } ?: song.durationMs
-        )
-    } else null
     return song.copy(
         name = source.title.ifBlank { song.name },
         artist = source.uploader.ifBlank { song.artist },
@@ -366,9 +374,20 @@ internal suspend fun refreshYouTubeSong(service: YouTubeService, song: SongItem)
         coverUrl = source.coverUrl.takeIf { it.isNotBlank() } ?: song.coverUrl,
         streamUrl = source.url,
         streamMimeType = source.mimeType,
-        streamExpiresAt = source.expiresAt ?: System.currentTimeMillis() + 30 * 60_000L,
-        matchedLyric = song.matchedLyric ?: lyrics?.toDisplayLyrics(source.durationMs.takeIf { it > 0L } ?: song.durationMs),
-        originalLyric = song.originalLyric ?: lyrics?.plainLyrics
+        streamExpiresAt = source.expiresAt ?: System.currentTimeMillis() + 30 * 60_000L
+    )
+}
+
+internal suspend fun hydrateYouTubeSongLyrics(song: SongItem): SongItem {
+    if (!song.matchedLyric.isNullOrBlank() || !song.originalLyric.isNullOrBlank()) return song
+    val fallback = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+        LrcLibClient.find(song.name, song.artist, song.durationMs)
+    } ?: return song
+    val displayLyrics = fallback.toDisplayLyrics(song.durationMs) ?: return song
+    return song.copy(
+        matchedLyric = displayLyrics,
+        originalLyric = fallback.plainLyrics,
+        matchedLyricSource = MusicPlatform.YOUTUBE
     )
 }
 

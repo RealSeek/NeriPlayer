@@ -1,6 +1,8 @@
 package moe.ouom.neriplayer.desktop.ui.screen
 
 import api.youtube.YouTubeService
+import api.youtube.YouTubeAudioSource
+import api.youtube.YouTubeSearchVideo
 import auth.parseDevToolsAuthCookies
 import auth.parseLoginPageTarget
 import kotlinx.serialization.json.Json
@@ -11,6 +13,7 @@ import player.playerMediaOptions
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class YouTubeMusicScreenTest {
     @Test
@@ -66,5 +69,35 @@ class YouTubeMusicScreenTest {
         val options = song.playerMediaOptions()
         assertContains(options, ":http-referrer=${YouTubeService.REFERER}")
         assertContains(options, ":http-user-agent=${YouTubeService.WEB_USER_AGENT}")
+    }
+
+    @Test
+    fun `YouTube 音频解析完成后无需等待歌词即可播放`() {
+        val video = YouTubeSearchVideo(
+            videoId = "video-1",
+            title = "测试歌曲",
+            uploader = "测试频道",
+            coverUrl = "https://cover.test/1",
+            durationSec = 180L,
+            webpageUrl = "https://youtube.com/watch?v=video-1"
+        )
+        val source = YouTubeAudioSource(
+            videoId = "video-1",
+            title = "测试歌曲",
+            uploader = "测试频道",
+            coverUrl = "https://cover.test/1",
+            durationMs = 180_000L,
+            url = "https://audio.test/1",
+            mimeType = "audio/webm",
+            bitrateKbps = 160,
+            expiresAt = null
+        )
+
+        val song = video.toPlayableSong(source)
+
+        assertEquals(source.url, song.streamUrl)
+        assertEquals("youtube:video-1", song.sourceStableKey)
+        assertNull(song.matchedLyric)
+        assertNull(song.originalLyric)
     }
 }

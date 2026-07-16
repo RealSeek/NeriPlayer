@@ -20,8 +20,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
@@ -50,11 +48,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.ouom.neriplayer.desktop.download.DownloadStatus
 import moe.ouom.neriplayer.desktop.download.DownloadTask
+import moe.ouom.neriplayer.desktop.ui.component.RemoteCoverImage
 import model.FAVORITES_PLAYLIST_ID
 import model.PlaybackStats
 import model.PlayedEntry
 import model.Playlist
 import model.SongItem
+import model.displayCoverUrl
 import model.playlistIdentityKey
 import java.io.File
 
@@ -158,10 +158,11 @@ private fun ManagedSongList(
         if (songs.isEmpty()) {
             EmptyState(emptyText)
         } else {
+            val itemKeys = stableSongListKeys(songs)
             LazyColumn(modifier = Modifier.fillMaxSize().padding(top = 12.dp)) {
-                itemsIndexed(songs, key = { _, song -> song.playlistIdentityKey() }) { index, song ->
+                itemsIndexed(songs, key = { index, _ -> itemKeys[index] }) { index, song ->
                     SongRow(
-                        icon = { Icon(Icons.Default.Favorite, contentDescription = null) },
+                        coverUrl = song.displayCoverUrl(),
                         title = song.customName ?: song.name,
                         subtitle = song.customArtist ?: song.artist,
                         onClick = { onPlay(index) },
@@ -235,10 +236,11 @@ private fun PlaylistsScreen(
             if (selected.songs.isEmpty()) {
                 EmptyState("点击添加按钮向歌单加入歌曲")
             } else {
+                val itemKeys = stableSongListKeys(selected.songs)
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(selected.songs, key = { _, song -> song.playlistIdentityKey() }) { index, song ->
+                    itemsIndexed(selected.songs, key = { index, _ -> itemKeys[index] }) { index, song ->
                         SongRow(
-                            icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                            coverUrl = song.displayCoverUrl(),
                             title = song.customName ?: song.name,
                             subtitle = song.customArtist ?: song.artist,
                             onClick = { onPlay(selected.id, index) },
@@ -310,13 +312,20 @@ private fun SongPickerDialog(songs: List<SongItem>, onDismiss: () -> Unit, onSel
         title = { Text("添加歌曲") },
         text = {
             if (songs.isEmpty()) Text("本地曲库和收藏中没有可添加的歌曲")
-            else LazyColumn {
-                items(songs, key = SongItem::playlistIdentityKey) { song ->
+            else {
+                val itemKeys = stableSongListKeys(songs)
+                LazyColumn {
+                    itemsIndexed(songs, key = { index, _ -> itemKeys[index] }) { _, song ->
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable { onSelected(song) }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null)
+                        RemoteCoverImage(
+                            coverUrl = song.displayCoverUrl(),
+                            contentDescription = "${song.customName ?: song.name}封面",
+                            modifier = Modifier.size(36.dp),
+                            placeholderSize = 22.dp
+                        )
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(song.customName ?: song.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -324,6 +333,7 @@ private fun SongPickerDialog(songs: List<SongItem>, onDismiss: () -> Unit, onSel
                         }
                     }
                 }
+            }
             }
         },
         confirmButton = {},
@@ -353,7 +363,7 @@ private fun HistoryList(
         if (history.isEmpty()) EmptyState("暂无播放记录") else LazyColumn(Modifier.fillMaxSize().padding(top = 12.dp)) {
             items(history, key = { "${it.sourceStableKey ?: it.id}:${it.playedAt}" }) { item ->
                 SongRow(
-                    icon = { Icon(Icons.Default.History, contentDescription = null) },
+                    coverUrl = item.customCoverUrl ?: item.coverUrl,
                     title = item.customName ?: item.name,
                     subtitle = item.customArtist ?: item.artist,
                     onClick = { onPlay(item) },
@@ -377,7 +387,7 @@ private fun PlaybackStatsScreen(stats: PlaybackStats, onPlay: (SongItem) -> Unit
         if (stats.tracks.isEmpty()) EmptyState("开始播放后会在这里生成统计") else LazyColumn(Modifier.fillMaxSize().padding(top = 12.dp)) {
             items(stats.tracks.sortedByDescending { it.listenedMs }, key = { it.identityKey }) { track ->
                 SongRow(
-                    icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                    coverUrl = track.song.displayCoverUrl(),
                     title = track.song.customName ?: track.song.name,
                     subtitle = "${track.playCount} 次 · ${formatListenedTime(track.listenedMs)}",
                     onClick = { onPlay(track.song) },
@@ -406,14 +416,15 @@ private fun DownloadsScreen(
         if (tasks.isEmpty() && legacySongs.isEmpty()) {
             EmptyState("还没有下载任务")
         } else {
+            val legacyKeys = stableSongListKeys(legacySongs)
             LazyColumn(modifier = Modifier.fillMaxSize().padding(top = 12.dp)) {
                 items(tasks, key = DownloadTask::id) { task ->
                     val downloaded = downloadedSongs.firstOrNull { it.localFilePath == task.targetPath }
                     DownloadTaskRow(task, downloaded, onPlay, onCancel, onRetry, onDeleteTask)
                 }
-                items(legacySongs, key = SongItem::playlistIdentityKey) { song ->
+                itemsIndexed(legacySongs, key = { index, _ -> legacyKeys[index] }) { _, song ->
                     SongRow(
-                        icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                        coverUrl = song.displayCoverUrl(),
                         title = song.customName ?: song.name,
                         subtitle = song.customArtist ?: song.artist,
                         onClick = { onPlay(song) },
@@ -480,7 +491,7 @@ private fun EmptyState(text: String) {
 
 @Composable
 private fun SongRow(
-    icon: @Composable () -> Unit,
+    coverUrl: String?,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -490,7 +501,12 @@ private fun SongRow(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        icon()
+        RemoteCoverImage(
+            coverUrl = coverUrl,
+            contentDescription = "$title 封面",
+            modifier = Modifier.size(40.dp),
+            placeholderSize = 24.dp
+        )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)

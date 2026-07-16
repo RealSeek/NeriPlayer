@@ -131,8 +131,78 @@ class BiliServiceMockEngineTest {
         }
     }
 
+    @Test
+    fun `旧同步歌曲可以通过 aid 恢复 bvid`() = runBlocking {
+        val client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/x/web-interface/view" -> {
+                    assertEquals("115551380707966", request.url.parameters["aid"])
+                    respondJson(
+                        """{"code":0,"data":{"aid":115551380707966,"bvid":"BV1pLC5BDEEe","title":"旧同步歌曲","duration":180,"pic":"//i2.hdslb.com/cover.jpg","owner":{"name":"测试UP"}}}"""
+                    )
+                }
+                else -> error("未处理的测试请求：${request.url}")
+            }
+        })
+        val service = BiliService(client)
+        try {
+            val video = service.resolveVideoByAid(115551380707966L).getOrThrow()
+
+            assertEquals("BV1pLC5BDEEe", video.bvid)
+            assertEquals("旧同步歌曲", video.title)
+            assertEquals("测试UP", video.author)
+            assertEquals("https://i2.hdslb.com/cover.jpg", video.coverUrl)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `登录用户收藏夹和视频合集会完整展开`() = runBlocking {
+        val client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/x/v3/fav/folder/created/list-all" -> respondJson(
+                    """{"code":0,"data":{"count":1,"list":[{"id":11,"fid":1,"mid":99,"title":"我的收藏","cover":"//cover.test/fav.jpg","media_count":1,"type":11}]}}"""
+                )
+                "/x/v3/fav/folder/collected/list" -> respondJson(
+                    """{"code":0,"data":{"has_more":false,"list":[{"id":22,"mid":88,"title":"音乐合集","cover":"//cover.test/season.jpg","media_count":1,"type":21,"upper":{"mid":88,"name":"合集UP"}}]}}"""
+                )
+                "/x/v3/fav/resource/list" -> respondJson(
+                    """{"code":0,"data":{"has_more":false,"medias":[{"type":2,"id":123,"bvid":"BVfav","title":"收藏视频","cover":"//cover.test/video.jpg","duration":90,"upper":{"mid":77,"name":"收藏UP"}}]}}"""
+                )
+                "/x/web-interface/nav" -> respondJson(navResponse())
+                "/x/polymer/web-space/seasons_archives_list" -> respondJson(
+                    """{"code":0,"data":{"meta":{"season_id":22,"mid":88,"total":1},"page":{"total":1},"archives":[{"aid":456,"bvid":"BVseason","title":"合集视频","pic":"//cover.test/archive.jpg","duration":120}]}}"""
+                )
+                else -> error("未处理的测试请求：${request.url}")
+            }
+        })
+        val service = BiliService(
+            httpClient = client,
+            initialCookies = mapOf("SESSDATA" to "login-token"),
+            nowSeconds = { 1_700_000_000L }
+        )
+        try {
+            val playlists = service.getLibraryPlaylists().getOrThrow()
+            assertEquals(2, playlists.size)
+            assertEquals(BiliRemotePlaylistKind.CREATED_FAVORITE, playlists[0].kind)
+            assertEquals(BiliRemotePlaylistKind.COLLECTION, playlists[1].kind)
+
+            val favoriteVideo = service.getPlaylistVideos(playlists[0]).getOrThrow().single()
+            assertEquals("BVfav", favoriteVideo.bvid)
+            assertEquals("收藏UP", favoriteVideo.author)
+
+            val collectionVideo = service.getPlaylistVideos(playlists[1]).getOrThrow().single()
+            assertEquals("BVseason", collectionVideo.bvid)
+            assertEquals("https://cover.test/archive.jpg", collectionVideo.coverUrl)
+        } finally {
+            service.close()
+            client.close()
+        }
+    }
+
     private fun navResponse(): String =
-        """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.test/abcdefghijklmnopqrstuvwxyzABCDEF.png","sub_url":"https://i0.test/GHIJKLMNOPQRSTUVWXYZ0123456789abcd.png"}}}"""
+        """{"code":0,"data":{"mid":99,"wbi_img":{"img_url":"https://i0.test/abcdefghijklmnopqrstuvwxyzABCDEF.png","sub_url":"https://i0.test/GHIJKLMNOPQRSTUVWXYZ0123456789abcd.png"}}}"""
 
     private fun io.ktor.client.engine.mock.MockRequestHandleScope.respondJson(
         content: String,

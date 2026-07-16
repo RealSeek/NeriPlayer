@@ -180,6 +180,53 @@ class YouTubeServiceTest {
     }
 
     @Test
+    fun `YouTube Music 资料库歌单和详情歌曲会从 browse 响应解析`() {
+        val root = Json.parseToJsonElement(
+            """{
+                "contents":{"sectionListRenderer":{"contents":[
+                    {"musicCarouselShelfRenderer":{"contents":[
+                        {"musicTwoRowItemRenderer":{
+                            "title":{"runs":[{"text":"我的播放列表"}]},
+                            "subtitle":{"runs":[{"text":"测试用户"},{"text":" · 12 首歌曲"}]},
+                            "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[
+                                {"url":"https://cover.test/120","width":120,"height":120},
+                                {"url":"https://cover.test/544","width":544,"height":544}
+                            ]}}},
+                            "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLlibrary"}}
+                        }}
+                    ]}},
+                    {"musicPlaylistShelfRenderer":{"contents":[
+                        {"musicResponsiveListItemRenderer":{
+                            "flexColumns":[
+                                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"歌单歌曲"}]}}},
+                                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"测试歌手","navigationEndpoint":{"browseEndpoint":{"browseId":"UCartist"}}},{"text":" • "},{"text":"测试专辑","navigationEndpoint":{"browseEndpoint":{"browseId":"MPREalbum"}}},{"text":" • 3:05"}]}}}
+                            ],
+                            "fixedColumns":[{"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"3:05"}]}}}],
+                            "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://cover.test/song","width":320,"height":320}]}}},
+                            "overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"video-track"}}}}}}
+                        }}
+                    ]}}
+                ]}}
+            }"""
+        ) as JsonObject
+
+        val playlist = parseYouTubeMusicPlaylists(root).single()
+        assertEquals("VLPLlibrary", playlist.browseId)
+        assertEquals("PLlibrary", playlist.playlistId)
+        assertEquals("我的播放列表", playlist.title)
+        assertEquals(12, playlist.trackCount)
+        assertEquals("https://cover.test/544", playlist.coverUrl)
+
+        val track = parseYouTubeMusicPlaylistTracks(root).single()
+        assertEquals("video-track", track.videoId)
+        assertEquals("歌单歌曲", track.title)
+        assertEquals("测试歌手", track.uploader)
+        assertEquals(185L, track.durationSec)
+        assertEquals("RDmix", normalizePlaylistBrowseId("RDmix"))
+        assertEquals("OLAKalbum", normalizePlaylistBrowseId("OLAKalbum"))
+    }
+
+    @Test
     fun `YouTube Music 搜索使用原版 WEB_REMIX 协议`() = runBlocking {
         val requests = mutableListOf<okhttp3.Request>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->

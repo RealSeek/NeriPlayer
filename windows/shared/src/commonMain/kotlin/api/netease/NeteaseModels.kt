@@ -39,7 +39,7 @@ data class NeteaseResponse<T>(
 @Serializable
 data class SongDetail(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val ar: List<Artist> = emptyList(),
     val al: Album? = null,
     val dt: Long = 0L,
@@ -52,7 +52,7 @@ data class SongDetail(
 @Serializable
 data class Artist(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val picUrl: String? = null,
     val alias: List<String> = emptyList()
 )
@@ -61,7 +61,7 @@ data class Artist(
 @Serializable
 data class Album(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val picUrl: String? = null,
     val publishTime: Long = 0L
 )
@@ -111,7 +111,7 @@ data class SongUrl(
 @Serializable
 data class Playlist(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val coverImgUrl: String? = null,
     val creator: Creator? = null,
     val subscribed: Boolean = false,
@@ -129,7 +129,7 @@ data class Playlist(
 @Serializable
 data class Creator(
     val userId: Long,
-    val nickname: String,
+    val nickname: String = "",
     val avatarUrl: String? = null,
     val signature: String? = null
 )

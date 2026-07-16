@@ -57,6 +57,9 @@ import moe.ouom.neriplayer.desktop.ui.screen.toLocalSongItem
 import moe.ouom.neriplayer.desktop.ui.screen.refreshYouTubeSong
 import moe.ouom.neriplayer.desktop.ui.screen.refreshBilibiliSong
 import moe.ouom.neriplayer.desktop.ui.screen.refreshNeteaseSong
+import moe.ouom.neriplayer.desktop.ui.screen.hydrateNeteaseSongLyrics
+import moe.ouom.neriplayer.desktop.ui.screen.hydrateBilibiliSongLyrics
+import moe.ouom.neriplayer.desktop.ui.screen.hydrateYouTubeSongLyrics
 import moe.ouom.neriplayer.desktop.ui.screen.fallbackNeteaseSongToBilibili
 import moe.ouom.neriplayer.desktop.ui.theme.NeriPlayerTheme
 import player.DesktopPlayerManager
@@ -66,6 +69,7 @@ import player.PlayerEvent
 import player.YOUTUBE_CHANNEL_ID
 import player.BILIBILI_CHANNEL_ID
 import player.NETEASE_CHANNEL_ID
+import player.isLegacyBilibiliSong
 import persistence.AudioSettings
 import persistence.DownloadTasksSnapshot
 import persistence.PlaybackQueueSnapshot
@@ -76,13 +80,15 @@ import persistence.ListenTogetherSettings
 import persistence.SyncProviderType
 import persistence.SyncSettings
 import persistence.WindowsPlayerStore
-import sync.GitHubSyncTransport
+import sync.AndroidGitHubSyncTransport
+import sync.AndroidLibrarySyncCoordinator
 import sync.LibrarySyncState
 import sync.LibrarySyncCoordinator
 import sync.SyncDevicePlaybackStats
 import sync.SyncEntityType
 import sync.SyncTombstone
 import sync.WebDavSyncTransport
+import sync.resolveGitHubRepository
 import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.Path
@@ -184,12 +190,26 @@ fun MainWindow(
     fun updateCurrentSongMetadata(updated: model.SongItem) {
         if (!playerManager.updateCurrentSong(updated)) return
         val key = updated.playlistIdentityKey()
-        localSongs.indexOfFirst { it.playlistIdentityKey() == key }
+        fun matchesStoredSong(song: model.SongItem): Boolean =
+            song.playlistIdentityKey() == key ||
+                (song.sourceStableKey.isNullOrBlank() && song.id == updated.id && song.albumId == updated.albumId)
+        localSongs.indexOfFirst(::matchesStoredSong)
             .takeIf { it >= 0 }
             ?.let { localSongs[it] = updated }
         playlists.toList().forEach { playlist ->
-            val songs = playlist.songs.map { if (it.playlistIdentityKey() == key) updated else it }
+            val songs = playlist.songs.map { if (matchesStoredSong(it)) updated else it }
             if (songs != playlist.songs) replacePlaylist(playlist.copy(songs = songs, modifiedAt = System.currentTimeMillis()))
+        }
+        playbackHistory.indexOfFirst { entry ->
+            entry.sourceStableKey?.let { it == updated.sourceStableKey }
+                ?: (entry.id == updated.id && entry.albumId == updated.albumId)
+        }.takeIf { it >= 0 }?.let { index ->
+            val existing = playbackHistory[index]
+            playbackHistory[index] = updated.toPlayedEntry(
+                now = existing.playedAt,
+                eventId = existing.eventId,
+                eventDeviceId = existing.eventDeviceId
+            )
         }
         playerStore.saveLibrary(localSongs.toList())
         persistSyncStateNow()
@@ -292,6 +312,7 @@ fun MainWindow(
             playerManager.initialize(restored.audioSettings.wasapiExclusive)
         }
         if (playerReady) {
+            playerManager.setVolume(restored.audioSettings.volume)
             playerManager.setSpeed(restored.audioSettings.speed)
             playerManager.setEqualizerEnabled(restored.audioSettings.equalizerEnabled)
             if (restored.audioSettings.equalizerEnabled) {
@@ -545,11 +566,12 @@ fun MainWindow(
 
     DisposableEffect(youtubeService, playerManager, downloadManager) {
         val resolver: suspend (model.SongItem) -> model.SongItem = { song ->
-            when (song.channelId) {
-                NETEASE_CHANNEL_ID -> runCatching { refreshNeteaseSong(neteaseService, song) }
+            when {
+                song.channelId == NETEASE_CHANNEL_ID -> runCatching { refreshNeteaseSong(neteaseService, song) }
                     .getOrElse { fallbackNeteaseSongToBilibili(bilibiliService, song) }
-                BILIBILI_CHANNEL_ID -> refreshBilibiliSong(bilibiliService, song)
-                YOUTUBE_CHANNEL_ID -> refreshYouTubeSong(youtubeService, song)
+                song.channelId == BILIBILI_CHANNEL_ID || song.isLegacyBilibiliSong() ->
+                    refreshBilibiliSong(bilibiliService, song)
+                song.channelId == YOUTUBE_CHANNEL_ID -> refreshYouTubeSong(youtubeService, song)
                 else -> song
             }
         }
@@ -559,6 +581,49 @@ fun MainWindow(
             playerManager.setOnlineSongResolver(null)
             downloadManager.setOnlineSongResolver(null)
             youtubeService.close()
+        }
+    }
+
+    LaunchedEffect(currentSong?.sourceStableKey, currentSong?.streamUrl, playerReady) {
+        val song = currentSong ?: return@LaunchedEffect
+        if (
+            !playerReady ||
+            song.channelId !in setOf(NETEASE_CHANNEL_ID, BILIBILI_CHANNEL_ID, YOUTUBE_CHANNEL_ID) ||
+            song.streamUrl.isNullOrBlank()
+        ) {
+            return@LaunchedEffect
+        }
+        val hasLegacyStoredCopy = localSongs.any {
+            it.sourceStableKey.isNullOrBlank() && it.id == song.id && it.albumId == song.albumId
+        } || playlists.any { playlist ->
+            playlist.songs.any { it.sourceStableKey.isNullOrBlank() && it.id == song.id && it.albumId == song.albumId }
+        }
+        if (hasLegacyStoredCopy) updateCurrentSongMetadata(song)
+        if (!song.matchedLyric.isNullOrBlank() || !song.originalLyric.isNullOrBlank()) return@LaunchedEffect
+
+        val hydrated = when (song.channelId) {
+            NETEASE_CHANNEL_ID -> hydrateNeteaseSongLyrics(neteaseService, song)
+            BILIBILI_CHANNEL_ID -> hydrateBilibiliSongLyrics(song)
+            YOUTUBE_CHANNEL_ID -> hydrateYouTubeSongLyrics(song)
+            else -> song
+        }
+        val active = playerManager.currentSongFlow.value ?: return@LaunchedEffect
+        if (
+            hydrated !== song &&
+            active.sourceStableKey == song.sourceStableKey &&
+            active.audioId == song.audioId &&
+            (!hydrated.matchedLyric.isNullOrBlank() || !hydrated.originalLyric.isNullOrBlank())
+        ) {
+            updateCurrentSongMetadata(
+                active.copy(
+                    matchedLyric = hydrated.matchedLyric ?: active.matchedLyric,
+                    matchedTranslatedLyric = hydrated.matchedTranslatedLyric ?: active.matchedTranslatedLyric,
+                    matchedRomanizedLyric = hydrated.matchedRomanizedLyric ?: active.matchedRomanizedLyric,
+                    originalLyric = hydrated.originalLyric ?: active.originalLyric,
+                    matchedLyricSource = hydrated.matchedLyricSource ?: active.matchedLyricSource,
+                    matchedSongId = hydrated.matchedSongId ?: active.matchedSongId
+                )
+            )
         }
     }
 
@@ -790,7 +855,11 @@ fun MainWindow(
                                     onPlayPause = playerManager::togglePlayPause,
                                     onPrevious = playerManager::previous,
                                     onNext = playerManager::next,
-                                    onVolumeChange = { playerManager.setVolume((it * 100).toInt()) },
+                                    onVolumeChange = { volume ->
+                                        val normalized = (volume * 100).toInt().coerceIn(0, 100)
+                                        audioSettings = audioSettings.copy(volume = normalized)
+                                        playerManager.setVolume(normalized)
+                                    },
                                     onToggleShuffle = playerManager::toggleShuffle,
                                     onCycleRepeatMode = playerManager::cycleRepeatMode,
                                     onLyricOffsetChange = { offset ->
@@ -839,36 +908,65 @@ fun MainWindow(
                                     },
                                     onSync = { settings ->
                                         runCatching {
-                                            val transport = when (settings.provider) {
-                                                SyncProviderType.GITHUB -> GitHubSyncTransport(
-                                                    owner = settings.githubOwner,
-                                                    repository = settings.githubRepository,
-                                                    remotePath = settings.githubPath,
-                                                    branch = settings.githubBranch,
-                                                    token = settings.githubToken
-                                                )
-
-                                                SyncProviderType.WEBDAV -> WebDavSyncTransport(
-                                                    serverUrl = settings.webDavServerUrl,
-                                                    remotePath = settings.webDavPath,
-                                                    username = settings.webDavUsername,
-                                                    password = settings.webDavPassword
-                                                )
-                                            }
-                                            try {
-                                                val outcome = LibrarySyncCoordinator(
-                                                    transport = transport,
-                                                    deviceId = settings.deviceId
-                                                ).synchronize(
-                                                    LibrarySyncState(
-                                                        songs = localSongs.toList(),
-                                                        playlists = playlists.toList(),
-                                                        history = playbackHistory.toList(),
-                                                        playbackStats = statsTracker.statsFlow.value,
-                                                        statsByDevice = statsByDevice,
-                                                        tombstones = syncTombstones.toList()
+                                            val localState = LibrarySyncState(
+                                                songs = localSongs.toList(),
+                                                playlists = playlists.toList(),
+                                                history = playbackHistory.toList(),
+                                                playbackStats = statsTracker.statsFlow.value,
+                                                statsByDevice = statsByDevice,
+                                                tombstones = syncTombstones.toList()
+                                            )
+                                            val outcome = when (settings.provider) {
+                                                SyncProviderType.GITHUB -> {
+                                                    val repository = resolveGitHubRepository(
+                                                        token = settings.githubToken,
+                                                        preferredOwner = settings.githubOwner,
+                                                        preferredRepository = settings.githubRepository
                                                     )
-                                                )
+                                                    val resolvedSettings = settings.copy(
+                                                        githubOwner = repository.owner,
+                                                        githubRepository = repository.repository,
+                                                        githubBranch = repository.defaultBranch,
+                                                        githubPath = "backup.json"
+                                                    )
+                                                    withContext(Dispatchers.IO) {
+                                                        playerStore.saveSyncSettings(resolvedSettings)
+                                                    }
+                                                    syncSettings = resolvedSettings
+                                                    val transport = AndroidGitHubSyncTransport(
+                                                        owner = repository.owner,
+                                                        repository = repository.repository,
+                                                        branch = repository.defaultBranch,
+                                                        token = settings.githubToken
+                                                    )
+                                                    try {
+                                                        AndroidLibrarySyncCoordinator(
+                                                            transport = transport,
+                                                            deviceId = settings.deviceId
+                                                        ).synchronize(localState)
+                                                    } finally {
+                                                        transport.close()
+                                                    }
+                                                }
+
+                                                SyncProviderType.WEBDAV -> {
+                                                    val transport = WebDavSyncTransport(
+                                                        serverUrl = settings.webDavServerUrl,
+                                                        remotePath = settings.webDavPath,
+                                                        username = settings.webDavUsername,
+                                                        password = settings.webDavPassword
+                                                    )
+                                                    try {
+                                                        LibrarySyncCoordinator(
+                                                            transport = transport,
+                                                            deviceId = settings.deviceId
+                                                        ).synchronize(localState)
+                                                    } finally {
+                                                        transport.close()
+                                                    }
+                                                }
+                                            }
+                                            run {
                                                 localSongs.clear()
                                                 localSongs.addAll(outcome.songs)
                                                 playlists.clear()
@@ -903,8 +1001,6 @@ fun MainWindow(
                                                     )
                                                 }
                                                 outcome
-                                            } finally {
-                                                transport.close()
                                             }
                                         }
                                     },
@@ -941,7 +1037,11 @@ fun MainWindow(
                             onPrevious = playerManager::previous,
                             onNext = playerManager::next,
                             onSeek = playerManager::seekTo,
-                            onVolumeChange = { playerManager.setVolume((it * 100).toInt()) },
+                            onVolumeChange = { volume ->
+                                val normalized = (volume * 100).toInt().coerceIn(0, 100)
+                                audioSettings = audioSettings.copy(volume = normalized)
+                                playerManager.setVolume(normalized)
+                            },
                             onExpand = { currentScreen = Screen.NowPlaying },
                             modifier = androidx.compose.ui.Modifier.fillMaxWidth()
                         )

@@ -63,7 +63,7 @@ fun OnlineSourcesScreen(
         }
 
         when (source) {
-            OnlineSource.NETEASE -> OnlineMusicScreen(
+            OnlineSource.NETEASE -> NeteaseSourceScreen(
                 service = neteaseService,
                 bilibiliFallbackService = bilibiliService,
                 playerManager = playerManager,
@@ -79,7 +79,7 @@ fun OnlineSourcesScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            OnlineSource.BILIBILI -> BilibiliMusicScreen(
+            OnlineSource.BILIBILI -> BilibiliSourceScreen(
                 service = bilibiliService,
                 playerManager = playerManager,
                 playerReady = playerReady,
@@ -93,7 +93,7 @@ fun OnlineSourcesScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            OnlineSource.YOUTUBE -> YouTubeMusicScreen(
+            OnlineSource.YOUTUBE -> YouTubeSourceScreen(
                 service = youtubeService,
                 playerManager = playerManager,
                 playerReady = playerReady,

@@ -475,6 +475,28 @@ class NeteaseApi(
     }
 
     /**
+     * 获取个性化推荐歌单。未登录时也允许使用匿名会话。
+     */
+    suspend fun getRecommendedPlaylists(limit: Int = 30): String {
+        val url = "${NeteaseEndpoints.BASE_URL}${NeteaseEndpoints.PERSONALIZED_PLAYLIST}"
+        return request(
+            url = url,
+            params = mapOf("limit" to limit.coerceIn(1, 100).toString()),
+            mode = CryptoMode.WEAPI,
+            method = HttpMethod.Post,
+            usePersistedCookies = true
+        )
+    }
+
+    /**
+     * 获取网易云官方榜单目录，榜单本身可继续通过歌单详情接口加载。
+     */
+    suspend fun getToplists(): String {
+        val url = "${NeteaseEndpoints.BASE_URL}${NeteaseEndpoints.TOPLIST_DETAIL}"
+        return request(url, emptyMap(), CryptoMode.WEAPI, HttpMethod.Post, true)
+    }
+
+    /**
      * 喜欢/取消喜欢歌曲
      */
     suspend fun likeSong(songId: Long, like: Boolean = true, time: Long? = null): String {

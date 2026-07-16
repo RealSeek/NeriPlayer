@@ -201,6 +201,25 @@ class WindowsPlayerStoreTest {
     }
 
     @Test
+    fun `旧版 GitHub 配置会迁移到安卓兼容仓库路径`() {
+        val store = WindowsPlayerStore(root, credentialProtector = testProtector())
+        store.saveSyncSettings(
+            SyncSettings(
+                deviceId = "device-id",
+                githubRepository = "",
+                githubPath = "neriplayer/library.json",
+                githubToken = "github-secret"
+            )
+        )
+
+        val migrated = store.loadSyncSettings()!!
+
+        assertEquals("neriplayer-backup", migrated.githubRepository)
+        assertEquals("backup.json", migrated.githubPath)
+        assertEquals(migrated, store.loadSyncSettings())
+    }
+
+    @Test
     fun `一起听设置会生成稳定身份并完整往返`() {
         val store = WindowsPlayerStore(root)
         val generated = store.loadListenTogetherSettings()
@@ -240,7 +259,13 @@ class WindowsPlayerStoreTest {
         val stats = PlaybackStats(
             tracks = listOf(TrackPlaybackStats("local:test", song, playCount = 2L, listenedMs = 3_000L))
         )
-        val audio = AudioSettings(speed = 1.5f, equalizerEnabled = true, equalizerBands = listOf(3f), wasapiExclusive = true)
+        val audio = AudioSettings(
+            volume = 37,
+            speed = 1.5f,
+            equalizerEnabled = true,
+            equalizerBands = listOf(3f),
+            wasapiExclusive = true
+        )
 
         store.saveDownloadTasks(listOf(task))
         store.savePlaybackStats(stats)
@@ -249,11 +274,27 @@ class WindowsPlayerStoreTest {
         assertEquals(listOf(task), store.loadDownloadTasks().tasks)
         assertEquals(stats, store.loadPlaybackStats().stats)
         val restoredAudio = store.loadAudioSettings()
+        assertEquals(37, restoredAudio.volume)
         assertEquals(1.5f, restoredAudio.speed)
         assertEquals(true, restoredAudio.equalizerEnabled)
         assertEquals(10, restoredAudio.equalizerBands.size)
         assertEquals(3f, restoredAudio.equalizerBands.first())
         assertEquals(true, restoredAudio.wasapiExclusive)
+    }
+
+    @Test
+    fun `旧版音频设置使用默认音量且越界值会被校正`() {
+        val settingsFile = root.resolve("audio-settings.json")
+        Files.writeString(settingsFile, """{"schemaVersion":1,"speed":1.25}""")
+        val store = WindowsPlayerStore(root)
+
+        assertEquals(100, store.loadAudioSettings().volume)
+
+        store.saveAudioSettings(AudioSettings(volume = -10))
+        assertEquals(0, store.loadAudioSettings().volume)
+
+        store.saveAudioSettings(AudioSettings(volume = 150))
+        assertEquals(100, store.loadAudioSettings().volume)
     }
 
     @Test

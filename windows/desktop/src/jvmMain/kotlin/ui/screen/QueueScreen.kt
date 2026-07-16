@@ -1,6 +1,8 @@
 package moe.ouom.neriplayer.desktop.ui.screen
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -33,7 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.CircleShape
+import moe.ouom.neriplayer.desktop.ui.component.RemoteCoverImage
 import model.SongItem
+import model.displayCoverUrl
 import player.RepeatMode
 
 @Composable
@@ -84,17 +88,33 @@ fun QueueScreen(
                 Icon(Icons.Default.ClearAll, contentDescription = "清空队列")
             }
         }
+        val itemKeys = stableSongListKeys(songs)
         LazyColumn(modifier = Modifier.fillMaxSize().padding(top = 16.dp)) {
-            itemsIndexed(songs) { index, song ->
+            itemsIndexed(songs, key = { index, _ -> itemKeys[index] }) { index, song ->
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { onPlaySong(index) }.padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        if (index == currentIndex) Icons.Default.Equalizer else Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = if (index == currentIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(modifier = Modifier.size(40.dp)) {
+                        RemoteCoverImage(
+                            coverUrl = song.displayCoverUrl(),
+                            contentDescription = "${song.customName ?: song.name}封面",
+                            modifier = Modifier.fillMaxSize(),
+                            placeholderSize = 24.dp
+                        )
+                        if (index == currentIndex) {
+                            Icon(
+                                Icons.Default.Equalizer,
+                                contentDescription = "正在播放",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(18.dp)
+                                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                                    .padding(2.dp)
+                            )
+                        }
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(song.customName ?: song.name, maxLines = 1, overflow = TextOverflow.Ellipsis)

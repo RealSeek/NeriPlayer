@@ -91,6 +91,73 @@ class NeteaseServiceMockEngineTest {
     }
 
     @Test
+    fun `歌词优先使用安卓同款公开接口`() = runBlocking {
+        val requests = mutableListOf<HttpRequestData>()
+        val client = HttpClient(MockEngine { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/api/song/lyric" -> respondJson(
+                    """{"code":200,"lrc":{"version":1,"lyric":"[00:01.00]测试歌词"},"tlyric":{"version":1,"lyric":"[00:01.00]Test lyric"}}"""
+                )
+                else -> error("公开歌词成功后不应继续请求 EAPI：${request.url}")
+            }
+        })
+        val service = NeteaseService(client)
+
+        try {
+            val lyric = service.getLyric(17282443L).getOrThrow()
+
+            assertEquals("[00:01.00]测试歌词", lyric.lrc?.lyric)
+            assertEquals("[00:01.00]Test lyric", lyric.tlyric?.lyric)
+            val request = requests.single()
+            assertEquals("-1", request.url.parameters["lv"])
+            assertEquals("-1", request.url.parameters["yv"])
+            assertEquals("17282443", request.url.parameters["id"])
+        } finally {
+            service.close()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `推荐排行榜与歌单详情会映射为统一歌单模型`() = runBlocking {
+        val client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/weapi/personalized/playlist" -> respondJson(
+                    """{"code":200,"result":[{"id":101,"name":"每日推荐","picUrl":"https://cover.test/recommend.jpg","playCount":1234,"trackCount":20}]}"""
+                )
+                "/weapi/toplist/detail" -> respondJson(
+                    """{"code":200,"list":[{"id":202,"name":"飙升榜","coverImgUrl":"https://cover.test/top.jpg","playCount":5678,"trackCount":100,"specialType":10}]}"""
+                )
+                "/api/v6/playlist/detail" -> respondJson(
+                    """{"code":200,"playlist":{"id":202,"name":"飙升榜","coverImgUrl":"https://cover.test/top.jpg","trackCount":1,"tracks":[{"id":303,"name":"榜单歌曲","ar":[{"id":0,"name":null,"tns":[],"alias":[]}],"al":{"id":2,"name":null,"picUrl":"https://cover.test/song.jpg"},"dt":180000}]}}"""
+                )
+                else -> error("未处理的测试请求：${request.url}")
+            }
+        })
+        val service = NeteaseService(client)
+        try {
+            val recommended = service.getRecommendedPlaylists().getOrThrow().single()
+            assertEquals(101L, recommended.id)
+            assertEquals("https://cover.test/recommend.jpg", recommended.coverImgUrl)
+            assertEquals(20, recommended.trackCount)
+
+            val toplist = service.getToplists().getOrThrow().single()
+            assertEquals(202L, toplist.id)
+            assertEquals(10, toplist.specialType)
+
+            val detail = service.getPlaylistDetail(toplist.id).getOrThrow()
+            assertEquals("榜单歌曲", detail.tracks.single().name)
+            assertEquals(180_000L, detail.tracks.single().dt)
+            assertEquals("未知歌手", service.extractArtistNames(detail.tracks.single()))
+            assertEquals("", detail.tracks.single().al?.name)
+        } finally {
+            service.close()
+            client.close()
+        }
+    }
+
+    @Test
     fun `二维码确认后登录 Cookie 会进入持久会话`() = runBlocking {
         val engine = MockEngine { request ->
             when (request.url.encodedPath) {

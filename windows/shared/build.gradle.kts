@@ -70,6 +70,14 @@ tasks.register<JavaExec>("runNeteaseAuthenticatedSmoke") {
     mainClass.set("api.netease.NeteaseAuthenticatedSmokeKt")
 }
 
+tasks.register<JavaExec>("runNeteaseCatalogSmoke") {
+    group = "verification"
+    description = "运行网易云推荐、排行榜和歌单详情真实网络冒烟测试"
+    val jvmMain = kotlin.jvm().compilations.getByName("main")
+    classpath = jvmMain.output.allOutputs + jvmMain.configurations.runtimeDependencyConfiguration!!.let { files(it) }
+    mainClass.set("api.netease.NeteaseCatalogSmokeKt")
+}
+
 tasks.register<JavaExec>("runNeteaseQrSmoke") {
     group = "verification"
     description = "运行网易云二维码创建和轮询真实冒烟测试"

@@ -31,7 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import moe.ouom.neriplayer.desktop.ui.component.RemoteCoverImage
 import model.SongItem
+import model.displayCoverUrl
+import model.playlistIdentityKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,10 +111,11 @@ fun LocalLibraryScreen(
                 }
             }
         } else {
+            val itemKeys = stableSongListKeys(songs)
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(
                     items = songs,
-                    key = { _, song -> song.sourceStableKey ?: "${song.id}:${song.localFilePath}" }
+                    key = { index, _ -> itemKeys[index] }
                 ) { index, song ->
                     Row(
                         modifier = Modifier
@@ -120,7 +124,12 @@ fun LocalLibraryScreen(
                             .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(36.dp))
+                        RemoteCoverImage(
+                            coverUrl = song.displayCoverUrl(),
+                            contentDescription = "${song.customName ?: song.name}封面",
+                            modifier = Modifier.size(40.dp),
+                            placeholderSize = 24.dp
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -148,6 +157,16 @@ fun LocalLibraryScreen(
                 }
             }
         }
+    }
+}
+
+internal fun stableSongListKeys(songs: List<SongItem>): List<String> {
+    val occurrences = mutableMapOf<String, Int>()
+    return songs.map { song ->
+        val identity = song.playlistIdentityKey()
+        val occurrence = occurrences.getOrDefault(identity, 0)
+        occurrences[identity] = occurrence + 1
+        "$identity#$occurrence"
     }
 }
 

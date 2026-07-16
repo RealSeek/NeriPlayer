@@ -1,5 +1,6 @@
 package moe.ouom.neriplayer.desktop.ui.screen
 
+import model.SongItem
 import java.nio.file.Files
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
@@ -36,5 +37,24 @@ class LocalLibraryScreenTest {
         } finally {
             root.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun `同步歌曲列表键包含完整身份且始终唯一`() {
+        fun song(albumId: Long) = SongItem(
+            id = 28_272_045L,
+            name = "again",
+            artist = "YUI",
+            album = "",
+            albumId = albumId,
+            durationMs = 0L,
+            coverUrl = null
+        )
+        val songs = listOf(song(0L), song(492_527L), song(0L))
+
+        val keys = stableSongListKeys(songs)
+
+        assertEquals(keys.size, keys.distinct().size)
+        assertEquals(listOf("song:28272045:0#0", "song:28272045:492527#0", "song:28272045:0#1"), keys)
     }
 }

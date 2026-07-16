@@ -108,7 +108,7 @@ fun NowPlayingScreen(
     val romanized = remember(romanizedText) { parseLyrics(romanizedText) }
     val translationMatches = remember(lines, translations) { matchTranslations(lines, translations) }
     val romanizedMatches = remember(lines, romanized) { matchTranslations(lines, romanized) }
-    val adjustedPosition = playbackInfo.positionMs + song.userLyricOffsetMs
+    val adjustedPosition = (playbackInfo.positionMs + song.userLyricOffsetMs).coerceAtLeast(0L)
     var showRomanized by remember(song.id) { mutableStateOf(false) }
     var showLyricsEditor by remember(song.id) { mutableStateOf(false) }
     val currentLineIndex = remember(lines, adjustedPosition) {
@@ -283,7 +283,9 @@ fun NowPlayingScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSeekTo(line.startTimeMs) }
+                            .clickable {
+                                onSeekTo(lyricSeekPosition(line.startTimeMs, song.userLyricOffsetMs))
+                            }
                             .padding(vertical = 4.dp)
                     ) {
                         Text(
@@ -328,6 +330,9 @@ fun NowPlayingScreen(
         )
     }
 }
+
+internal fun lyricSeekPosition(lineStartTimeMs: Long, userLyricOffsetMs: Long): Long =
+    (lineStartTimeMs - userLyricOffsetMs).coerceAtLeast(0L)
 
 @Composable
 private fun LyricsEditorDialog(
