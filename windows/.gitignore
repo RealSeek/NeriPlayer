@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+.vscode/
+**/build/
+out/
+*.iml
+*.ipr
+*.iws
+*.log
+*.tmp
+*.bak
+*.swp
+hs_err_pid*
+.DS_Store

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:bal="http://schemas.microsoft.com/wix/BalExtension">
+    <Bundle
+        Name="NeriPlayer"
+        Version="1.0.0.0"
+        Manufacturer="ouom.moe"
+        UpgradeCode="B6C7D8E9-F0A1-4B6C-8D7E-0F1A2B3C4D5E"
+        IconSourceFile="$(var.IconPath)"
+        Compressed="yes">
+        <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.HyperlinkLicense">
+            <bal:WixStandardBootstrapperApplication
+                LicenseUrl="https://www.gnu.org/licenses/gpl-3.0.html"
+                SuppressOptionsUI="no" />
+        </BootstrapperApplicationRef>
+        <Chain>
+            <MsiPackage
+                SourceFile="$(var.MsiPath)"
+                DisplayInternalUI="yes"
+                Visible="yes"
+                Vital="yes" />
+        </Chain>
+    </Bundle>
+</Wix>
