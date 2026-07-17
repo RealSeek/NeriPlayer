@@ -1,5 +1,29 @@
 package moe.ouom.neriplayer.desktop.ui.screen
 
+/*
+ * NeriPlayer - A unified Android player for streaming music and videos from multiple online platforms.
+ * Copyright (C) 2025-2025 NeriPlayer developers
+ * https://github.com/cwuom/NeriPlayer
+ *
+ * This software is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This software is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this software.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * File: moe.ouom.neriplayer.desktop.ui.screen/OnlineSourcesScreen
+ * 探索页：与 Android 版一致，仅提供各平台的搜索功能。
+ * 平台账号管理与歌单浏览位于媒体库。
+ */
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Tab
@@ -63,7 +87,7 @@ fun OnlineSourcesScreen(
         }
 
         when (source) {
-            OnlineSource.NETEASE -> NeteaseSourceScreen(
+            OnlineSource.NETEASE -> OnlineMusicScreen(
                 service = neteaseService,
                 bilibiliFallbackService = bilibiliService,
                 playerManager = playerManager,
@@ -79,7 +103,7 @@ fun OnlineSourcesScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            OnlineSource.BILIBILI -> BilibiliSourceScreen(
+            OnlineSource.BILIBILI -> BilibiliMusicScreen(
                 service = bilibiliService,
                 playerManager = playerManager,
                 playerReady = playerReady,
@@ -93,7 +117,7 @@ fun OnlineSourcesScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            OnlineSource.YOUTUBE -> YouTubeSourceScreen(
+            OnlineSource.YOUTUBE -> YouTubeMusicScreen(
                 service = youtubeService,
                 playerManager = playerManager,
                 playerReady = playerReady,

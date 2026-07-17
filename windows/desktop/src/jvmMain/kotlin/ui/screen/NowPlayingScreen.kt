@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -35,6 +37,10 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Shuffle
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
@@ -67,8 +73,11 @@ import lyrics.matchTranslations
 import lyrics.parseLyrics
 import model.SongItem
 import model.displayCoverUrl
+import moe.ouom.neriplayer.desktop.ui.component.PlaybackControlIndicator
 import moe.ouom.neriplayer.desktop.ui.component.RemoteCoverImage
+import moe.ouom.neriplayer.desktop.ui.component.WaveformSlider
 import player.PlaybackInfo
+import player.PlaybackState
 import player.RepeatMode
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -91,6 +100,7 @@ fun NowPlayingScreen(
     onCycleRepeatMode: () -> Unit,
     onLyricOffsetChange: (Long) -> Unit,
     onLyricsChanged: (String?, String?, String?) -> Unit,
+    onNavigateUp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (song == null) {
@@ -122,7 +132,21 @@ fun NowPlayingScreen(
         }
     }
 
-    Row(modifier = modifier.fillMaxSize().padding(24.dp)) {
+    Box(modifier = modifier.fillMaxSize()) {
+        IconButton(
+            onClick = onNavigateUp,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 12.dp, top = 8.dp)
+        ) {
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = "收起播放页",
+                modifier = Modifier.size(28.dp)
+            )
+        }
+
+        Row(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         Column(
             modifier = Modifier.fillMaxHeight().weight(0.36f).padding(end = 28.dp),
             verticalArrangement = Arrangement.Center,
@@ -131,7 +155,8 @@ fun NowPlayingScreen(
             RemoteCoverImage(
                 coverUrl = song.displayCoverUrl(),
                 contentDescription = "${song.customName ?: song.name} 的封面",
-                modifier = Modifier.size(280.dp),
+                modifier = Modifier.size(300.dp),
+                shape = RoundedCornerShape(24.dp),
                 placeholderSize = 120.dp
             )
             Spacer(Modifier.size(24.dp))
@@ -151,65 +176,102 @@ fun NowPlayingScreen(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.size(18.dp))
-            Text(
-                "${formatTime(playbackInfo.positionMs)} / ${formatTime(playbackInfo.durationMs)}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Slider(
-                value = if (playbackInfo.durationMs > 0L) {
-                    (playbackInfo.positionMs.toFloat() / playbackInfo.durationMs).coerceIn(0f, 1f)
-                } else 0f,
-                onValueChange = { fraction ->
-                    if (playbackInfo.durationMs > 0L) onSeekTo((fraction * playbackInfo.durationMs).toLong())
+            // Android 版 WaveformSlider 波形进度条
+            var seekPreviewFraction by remember(song.id) { mutableStateOf<Float?>(null) }
+            val playedFraction = if (playbackInfo.durationMs > 0L) {
+                (playbackInfo.positionMs.toFloat() / playbackInfo.durationMs).coerceIn(0f, 1f)
+            } else 0f
+            WaveformSlider(
+                value = seekPreviewFraction ?: playedFraction,
+                onValueChange = { fraction -> seekPreviewFraction = fraction },
+                onValueChangeStarted = { fraction -> seekPreviewFraction = fraction },
+                onValueChangeCanceled = { seekPreviewFraction = null },
+                onValueChangeFinished = {
+                    seekPreviewFraction?.let { fraction ->
+                        if (playbackInfo.durationMs > 0L) {
+                            onSeekTo((fraction * playbackInfo.durationMs).toLong())
+                        }
+                    }
+                    seekPreviewFraction = null
                 },
+                isPlaying = playbackInfo.isPlaying,
                 enabled = playbackInfo.durationMs > 0L,
-                modifier = Modifier.fillMaxWidth(0.8f)
+                modifier = Modifier.fillMaxWidth(0.86f)
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrevious) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "上一首")
-                }
-                FilledIconButton(onClick = onPlayPause) {
-                    Icon(
-                        if (playbackInfo.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (playbackInfo.isPlaying) "暂停" else "播放"
-                    )
-                }
-                IconButton(onClick = onNext) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "下一首")
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(0.86f),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    formatTime(
+                        seekPreviewFraction?.let { (it * playbackInfo.durationMs).toLong() }
+                            ?: playbackInfo.positionMs
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    formatTime(playbackInfo.durationMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+            Spacer(Modifier.size(10.dp))
+            // Android 版控制排：Shuffle / Previous / 主播放 / Next / Repeat
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-                IconButton(onClick = onToggleShuffle) {
+                IconButton(onClick = onToggleShuffle, modifier = Modifier.size(46.dp)) {
                     Icon(
-                        Icons.Default.Shuffle,
+                        Icons.Outlined.Shuffle,
                         contentDescription = if (playbackInfo.shuffleEnabled) "关闭随机播放" else "开启随机播放",
-                        tint = if (playbackInfo.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (playbackInfo.shuffleEnabled) MaterialTheme.colorScheme.primary else LocalContentColor.current
                     )
                 }
-                IconButton(onClick = onCycleRepeatMode) {
+                IconButton(onClick = onPrevious, modifier = Modifier.size(46.dp)) {
+                    Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一首")
+                }
+                FilledIconButton(
+                    onClick = onPlayPause,
+                    modifier = Modifier.size(50.dp)
+                ) {
+                    PlaybackControlIndicator(
+                        isPlaying = playbackInfo.isPlaying,
+                        isPlaybackWaiting = playbackInfo.playWhenReady &&
+                            (playbackInfo.playbackState == PlaybackState.STATE_PREPARING ||
+                                playbackInfo.playbackState == PlaybackState.STATE_BUFFERING)
+                    )
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(46.dp)) {
+                    Icon(Icons.Outlined.SkipNext, contentDescription = "下一首")
+                }
+                IconButton(onClick = onCycleRepeatMode, modifier = Modifier.size(46.dp)) {
                     Icon(
-                        if (playbackInfo.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        if (playbackInfo.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Outlined.Repeat,
                         contentDescription = when (playbackInfo.repeatMode) {
                             RepeatMode.ALL -> "列表循环"
                             RepeatMode.ONE -> "单曲循环"
                             else -> "顺序播放"
                         },
-                        tint = if (playbackInfo.repeatMode == RepeatMode.OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+                        tint = if (playbackInfo.repeatMode == RepeatMode.OFF) LocalContentColor.current else MaterialTheme.colorScheme.primary
                     )
                 }
+            }
+            Spacer(Modifier.size(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Icon(
                     if (playbackInfo.volume <= 0f) Icons.AutoMirrored.Filled.VolumeDown else Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = "音量"
+                    contentDescription = "音量",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Slider(
                     value = playbackInfo.volume.coerceIn(0f, 1f),
                     onValueChange = onVolumeChange,
-                    modifier = Modifier.width(120.dp)
+                    modifier = Modifier.width(140.dp)
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -311,6 +373,7 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
     }
 
     if (showLyricsEditor) {

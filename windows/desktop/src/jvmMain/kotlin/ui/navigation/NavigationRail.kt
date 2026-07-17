@@ -18,51 +18,84 @@ package moe.ouom.neriplayer.desktop.ui.navigation
  * You should have received a copy of the GNU General Public License
  * along with this software.
  * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * File: moe.ouom.neriplayer.desktop.ui.navigation/NavigationRail
+ * 桌面侧边导航：布局对齐官方 PC 版（图标 + 文字的抽屉式条目），
+ * 配色规范复刻 Android 版 NeriBottomBar（secondaryContainer 选中胶囊）。
  */
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/**
- * Desktop navigation rail - replaces Android bottom navigation
- * KISS: Simple vertical navigation rail with icons and labels
- */
 @Composable
-fun NavigationRail(
+fun NeriNavigationRail(
     currentScreen: Screen,
     onScreenSelected: (Screen) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    NavigationRail(
-        modifier = modifier.width(80.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer
+    Column(
+        modifier = modifier
+            .width(216.dp)
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 20.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "NeriPlayer",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
 
         Screen.mainScreens.forEach { screen ->
-            NavigationRailItem(
-                selected = currentScreen == screen,
-                onClick = { onScreenSelected(screen) },
-                icon = {
-                    Icon(
-                        imageVector = screen.icon,
-                        contentDescription = screen.label
-                    )
-                },
+            val selected = currentScreen == screen
+            NavigationDrawerItem(
                 label = {
                     Text(
                         text = screen.label,
-                        style = MaterialTheme.typography.labelSmall
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
-                alwaysShowLabel = true
+                icon = { Icon(screen.icon, contentDescription = screen.label) },
+                selected = selected,
+                onClick = { onScreenSelected(screen) },
+                colors = NavigationDrawerItemDefaults.colors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    unselectedContainerColor = Color.Transparent,
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             )
         }
 
         Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(8.dp))
     }
 }

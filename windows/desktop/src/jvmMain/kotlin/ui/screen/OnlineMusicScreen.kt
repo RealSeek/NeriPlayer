@@ -351,7 +351,7 @@ fun OnlineMusicScreen(
 }
 
 @Composable
-private fun QrLoginDialog(
+internal fun QrLoginDialog(
     service: NeteaseService,
     onDismiss: () -> Unit,
     onAuthenticated: suspend (Map<String, String>) -> Unit
@@ -450,7 +450,7 @@ internal fun QrCode(content: String) {
 }
 
 @Composable
-private fun CookieImportDialog(
+internal fun CookieImportDialog(
     onDismiss: () -> Unit,
     onImport: (String) -> Unit
 ) {

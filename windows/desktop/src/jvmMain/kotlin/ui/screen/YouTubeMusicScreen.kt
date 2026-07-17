@@ -266,7 +266,7 @@ fun YouTubeMusicScreen(
 }
 
 @Composable
-private fun YouTubeBrowserLoginDialog(
+internal fun YouTubeBrowserLoginDialog(
     onDismiss: () -> Unit,
     onAuthenticated: suspend (YouTubeAuthBundle) -> Result<Unit>
 ) {
@@ -308,7 +308,7 @@ private fun YouTubeBrowserLoginDialog(
 }
 
 @Composable
-private fun YouTubeCookieDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+internal fun YouTubeCookieDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
     var cookieText by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,

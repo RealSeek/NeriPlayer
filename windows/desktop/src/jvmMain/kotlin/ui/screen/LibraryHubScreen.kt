@@ -32,6 +32,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -86,20 +87,28 @@ fun LibraryHubScreen(
     onRetryDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onDeleteDownloadedSong: (SongItem) -> Unit,
+    platformTabs: List<Pair<String, @Composable () -> Unit>> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     val favorites = playlists.firstOrNull { it.id == FAVORITES_PLAYLIST_ID }
         ?: Playlist(FAVORITES_PLAYLIST_ID, "我喜欢的音乐", modifiedAt = 0L)
 
+    // 与 Android 版一致：本地/收藏在前，登录平台居中，管理类殿后
+    val localTabs = listOf("本地", "收藏", "歌单")
+    val trailingTabs = listOf("历史", "统计", "下载")
+    val tabTitles = localTabs + platformTabs.map { it.first } + trailingTabs
+    val platformStart = localTabs.size
+    val trailingStart = platformStart + platformTabs.size
+
     Column(modifier = modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = selectedTab) {
-            listOf("本地", "收藏", "歌单", "历史", "统计", "下载").forEachIndexed { index, title ->
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 16.dp) {
+            tabTitles.forEachIndexed { index, title ->
                 Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
             }
         }
-        when (selectedTab) {
-            0 -> LocalLibraryScreen(
+        when {
+            selectedTab == 0 -> LocalLibraryScreen(
                 songs = localSongs,
                 playerReady = playerReady,
                 onFilesSelected = onFilesSelected,
@@ -108,7 +117,7 @@ fun LibraryHubScreen(
                 onFavorite = onToggleFavorite
             )
 
-            1 -> ManagedSongList(
+            selectedTab == 1 -> ManagedSongList(
                 title = "我喜欢的音乐",
                 subtitle = "${favorites.songs.size} 首歌曲",
                 songs = favorites.songs,
@@ -117,7 +126,7 @@ fun LibraryHubScreen(
                 emptyText = "还没有收藏歌曲"
             )
 
-            2 -> PlaylistsScreen(
+            selectedTab == 2 -> PlaylistsScreen(
                 playlists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID },
                 candidates = (localSongs + favorites.songs).distinctBy(SongItem::playlistIdentityKey),
                 onPlay = onPlayPlaylist,
@@ -128,8 +137,11 @@ fun LibraryHubScreen(
                 onRemoveSong = onRemoveSongFromPlaylist
             )
 
-            3 -> HistoryList(history, onPlayHistory, onRemoveHistory, onClearHistory)
-            4 -> PlaybackStatsScreen(playbackStats, onPlayStatsSong)
+            selectedTab in platformStart until trailingStart ->
+                platformTabs[selectedTab - platformStart].second()
+
+            selectedTab == trailingStart -> HistoryList(history, onPlayHistory, onRemoveHistory, onClearHistory)
+            selectedTab == trailingStart + 1 -> PlaybackStatsScreen(playbackStats, onPlayStatsSong)
             else -> DownloadsScreen(
                 tasks = downloadTasks,
                 downloadedSongs = downloadedSongs,

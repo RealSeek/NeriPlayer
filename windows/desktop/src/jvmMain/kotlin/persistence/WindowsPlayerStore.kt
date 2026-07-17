@@ -127,6 +127,24 @@ enum class SyncProviderType {
     WEBDAV
 }
 
+/** 主题外观设置，字段语义与 Android 版 ThemePreferences 对齐 */
+@Serializable
+data class ThemeSettings(
+    val schemaVersion: Int = 1,
+    /** 跟随系统深浅色 */
+    val followSystemDark: Boolean = true,
+    /** 强制深色模式 */
+    val forceDark: Boolean = false,
+    /** 播放页跟随封面动态取色（对应 Android 版动态取色开关） */
+    val dynamicColor: Boolean = true,
+    /** 主题种子色（不含 # 前缀的 RRGGBB） */
+    val seedColorHex: String = "0061A4",
+    /** materialkolor 调色板风格名称 */
+    val paletteStyle: String = "TonalSpot",
+    /** 播放页动态流体背景 */
+    val nowPlayingDynamicBackground: Boolean = true
+)
+
 @Serializable
 data class SyncSettings(
     val provider: SyncProviderType = SyncProviderType.GITHUB,
@@ -439,6 +457,21 @@ class WindowsPlayerStore(
         )
     }
 
+    fun loadThemeSettings(): ThemeSettings = synchronized(lock) {
+        val loaded = readSnapshot(rootDirectory.resolve(THEME_SETTINGS_FILE), ThemeSettings())
+        loaded.copy(
+            seedColorHex = loaded.seedColorHex
+                .removePrefix("#")
+                .uppercase()
+                .takeIf { it.length == 6 && it.all { ch -> ch.isDigit() || ch in 'A'..'F' } }
+                ?: ThemeSettings().seedColorHex
+        )
+    }
+
+    fun saveThemeSettings(settings: ThemeSettings) = synchronized(lock) {
+        writeSnapshot(rootDirectory.resolve(THEME_SETTINGS_FILE), settings)
+    }
+
     private inline fun <reified T> readSnapshot(path: Path, fallback: T): T {
         if (!path.exists()) return fallback
 
@@ -504,6 +537,7 @@ class WindowsPlayerStore(
         private const val DOWNLOADS_FILE = "downloads.json"
         private const val STATS_FILE = "playback-stats.json"
         private const val AUDIO_SETTINGS_FILE = "audio-settings.json"
+        private const val THEME_SETTINGS_FILE = "theme-settings.json"
         private const val LISTEN_TOGETHER_FILE = "listen-together.json"
         private const val SYNCED_STATE_FILE = "synced-state.json"
         private const val DEVICE_FILE = "device.json"

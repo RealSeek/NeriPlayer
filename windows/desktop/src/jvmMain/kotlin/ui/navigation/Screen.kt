@@ -21,12 +21,17 @@ package moe.ouom.neriplayer.desktop.ui.navigation
  */
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
- * Desktop screens definition - adapted from Android Destinations
+ * 桌面端导航目的地。图标与文案跟随 Android 版 NeriBottomBar；
+ * 正在播放页不再是导航项，而是与 Android 一致的全屏覆盖层。
  */
 enum class Screen(
     val route: String,
@@ -35,38 +40,38 @@ enum class Screen(
 ) {
     Home(
         route = "home",
-        label = "本地",
-        icon = Icons.Default.FolderOpen
+        label = "首页",
+        icon = Icons.Outlined.Home
     ),
 
     Explore(
         route = "explore",
-        label = "在线",
-        icon = Icons.Default.Explore
+        label = "探索",
+        icon = Icons.Outlined.Search
     ),
 
     Library(
         route = "library",
-        label = "队列",
-        icon = Icons.AutoMirrored.Filled.QueueMusic
+        label = "媒体库",
+        icon = Icons.Outlined.LibraryMusic
     ),
 
-    NowPlaying(
-        route = "now-playing",
-        label = "播放",
-        icon = Icons.Default.Lyrics
+    Queue(
+        route = "queue",
+        label = "队列",
+        icon = Icons.AutoMirrored.Outlined.QueueMusic
     ),
 
     ListenTogether(
         route = "listen-together",
         label = "一起听",
-        icon = Icons.Default.Headphones
+        icon = Icons.Outlined.Headphones
     ),
 
     Settings(
         route = "settings",
         label = "设置",
-        icon = Icons.Default.Settings
+        icon = Icons.Outlined.Settings
     );
 
     companion object {

@@ -11,6 +11,21 @@ package moe.ouom.neriplayer.desktop.ui
  * (at your option) any later version.
  */
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInOutCubic
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,10 +34,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +46,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
@@ -43,16 +59,21 @@ import kotlinx.coroutines.withContext
 import api.bili.BiliService
 import api.netease.NeteaseService
 import api.youtube.YouTubeService
-import moe.ouom.neriplayer.desktop.ui.component.MiniPlayer
+import moe.ouom.neriplayer.desktop.ui.background.HyperBackground
+import moe.ouom.neriplayer.desktop.ui.component.NeriMiniPlayer
 import moe.ouom.neriplayer.desktop.download.AudioDownloadManager
-import moe.ouom.neriplayer.desktop.ui.navigation.NavigationRail
+import moe.ouom.neriplayer.desktop.ui.navigation.NeriNavigationRail
 import moe.ouom.neriplayer.desktop.ui.navigation.Screen
 import moe.ouom.neriplayer.desktop.ui.screen.AppSettingsScreen
+import moe.ouom.neriplayer.desktop.ui.screen.BilibiliSourceScreen
+import moe.ouom.neriplayer.desktop.ui.screen.HomeScreen
 import moe.ouom.neriplayer.desktop.ui.screen.LibraryHubScreen
 import moe.ouom.neriplayer.desktop.ui.screen.ListenTogetherScreen
+import moe.ouom.neriplayer.desktop.ui.screen.NeteaseSourceScreen
 import moe.ouom.neriplayer.desktop.ui.screen.OnlineSourcesScreen
 import moe.ouom.neriplayer.desktop.ui.screen.NowPlayingScreen
 import moe.ouom.neriplayer.desktop.ui.screen.QueueScreen
+import moe.ouom.neriplayer.desktop.ui.screen.YouTubeSourceScreen
 import moe.ouom.neriplayer.desktop.ui.screen.toLocalSongItem
 import moe.ouom.neriplayer.desktop.ui.screen.refreshYouTubeSong
 import moe.ouom.neriplayer.desktop.ui.screen.refreshBilibiliSong
@@ -61,7 +82,9 @@ import moe.ouom.neriplayer.desktop.ui.screen.hydrateNeteaseSongLyrics
 import moe.ouom.neriplayer.desktop.ui.screen.hydrateBilibiliSongLyrics
 import moe.ouom.neriplayer.desktop.ui.screen.hydrateYouTubeSongLyrics
 import moe.ouom.neriplayer.desktop.ui.screen.fallbackNeteaseSongToBilibili
-import moe.ouom.neriplayer.desktop.ui.theme.NeriPlayerTheme
+import moe.ouom.neriplayer.desktop.ui.theme.CoverArtColorCache
+import moe.ouom.neriplayer.desktop.ui.theme.NeriTheme
+import moe.ouom.neriplayer.desktop.ui.theme.paletteStyleFromName
 import player.DesktopPlayerManager
 import player.PlaybackState
 import player.PlaybackStatsTracker
@@ -627,23 +650,170 @@ fun MainWindow(
         }
     }
 
-    NeriPlayerTheme {
-        Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { contentPadding ->
-            Surface(
-                modifier = androidx.compose.ui.Modifier.fillMaxSize().padding(contentPadding),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                Row(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
-                    NavigationRail(
-                        currentScreen = currentScreen,
-                        onScreenSelected = { currentScreen = it },
-                        modifier = androidx.compose.ui.Modifier.fillMaxHeight()
-                    )
+    // ==== 主题状态（对齐 Android 版 NeriApp 的主题接线）====
+    var themeSettings by remember { mutableStateOf(playerStore.loadThemeSettings()) }
+    LaunchedEffect(playerStore) {
+        snapshotFlow { themeSettings }
+            .drop(1)
+            .debounce(500)
+            .collectLatest { settings ->
+                withContext(Dispatchers.IO) { playerStore.saveThemeSettings(settings) }
+            }
+    }
 
-                    Column(modifier = androidx.compose.ui.Modifier.weight(1f).fillMaxHeight()) {
-                        Box(modifier = androidx.compose.ui.Modifier.weight(1f).fillMaxWidth()) {
-                            when (currentScreen) {
-                                Screen.Home -> LibraryHubScreen(
+    var showNowPlaying by remember { mutableStateOf(false) }
+    val displayCoverUrl = currentSong?.customCoverUrl ?: currentSong?.coverUrl
+
+    // 封面动态取色：与 Android 版一致，播放页种子色跟随当前封面
+    var coverSeedHex by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(displayCoverUrl, themeSettings.dynamicColor) {
+        if (!themeSettings.dynamicColor || displayCoverUrl.isNullOrBlank()) {
+            coverSeedHex = null
+            return@LaunchedEffect
+        }
+        CoverArtColorCache.getOrLoad(displayCoverUrl)?.let { coverSeedHex = it.seedHex }
+    }
+
+    val isPlaybackWaiting = playbackInfo.playWhenReady &&
+        (playbackInfo.playbackState == PlaybackState.STATE_PREPARING ||
+            playbackInfo.playbackState == PlaybackState.STATE_BUFFERING)
+    val themePaletteStyle = paletteStyleFromName(themeSettings.paletteStyle)
+
+    // ==== 平台账号与歌曲操作回调（媒体库与探索页共用）====
+    val importNeteaseCookiesAction: suspend (Map<String, String>) -> Result<Unit> = { cookies ->
+        runCatching {
+            neteaseService.setLoginCookies(cookies)
+            neteaseService.warmUpSession()
+            check(neteaseService.isLoggedIn()) { "Cookie 中缺少有效的 MUSIC_U" }
+            withContext(Dispatchers.IO) {
+                playerStore.saveNeteaseCookies(neteaseService.getCookies())
+            }
+            neteaseLoggedIn = true
+        }
+    }
+    val neteaseQrAuthenticatedAction: suspend (Map<String, String>) -> Unit = { cookies ->
+        neteaseService.setLoginCookies(cookies)
+        withContext(Dispatchers.IO) {
+            playerStore.saveNeteaseCookies(neteaseService.getCookies())
+        }
+        neteaseLoggedIn = true
+    }
+    val neteaseLogoutAction: suspend () -> Unit = {
+        neteaseService.logout()
+        withContext(Dispatchers.IO) { playerStore.saveNeteaseCookies(emptyMap()) }
+        neteaseLoggedIn = false
+    }
+    val importBilibiliCookiesAction: suspend (Map<String, String>) -> Result<Unit> = { cookies ->
+        val previousCookies = bilibiliService.getCookies()
+        runCatching {
+            bilibiliService.setCookies(cookies)
+            check(bilibiliService.hasLoginCookies()) { "Cookie 中缺少有效的 SESSDATA" }
+            withContext(Dispatchers.IO) {
+                playerStore.saveBilibiliCookies(bilibiliService.getCookies())
+            }
+            bilibiliHasCookies = true
+        }.onFailure { bilibiliService.setCookies(previousCookies) }
+    }
+    val clearBilibiliCookiesAction: suspend () -> Unit = {
+        bilibiliService.clearCookies()
+        withContext(Dispatchers.IO) {
+            playerStore.saveBilibiliCookies(emptyMap())
+        }
+        bilibiliHasCookies = false
+    }
+    val importYouTubeCookiesAction: suspend (Map<String, String>) -> Result<Unit> = { cookies ->
+        val previousAuth = youtubeService.getAuth()
+        runCatching {
+            youtubeService.setCookies(cookies)
+            check(youtubeService.isLoggedIn()) { "未检测到有效的 YouTube 登录 Cookie" }
+            withContext(Dispatchers.IO) {
+                playerStore.saveYouTubeAuth(youtubeService.getAuth())
+            }
+            youtubeHasCookies = true
+        }.onFailure { youtubeService.setAuth(previousAuth) }
+    }
+    val importYouTubeAuthAction: suspend (api.youtube.YouTubeAuthBundle) -> Result<Unit> = { auth ->
+        val previousAuth = youtubeService.getAuth()
+        runCatching {
+            youtubeService.setAuth(auth)
+            check(youtubeService.isLoggedIn()) { "Chrome 未捕获到可用的 YouTube 会话" }
+            withContext(Dispatchers.IO) {
+                playerStore.saveYouTubeAuth(youtubeService.getAuth())
+            }
+            youtubeHasCookies = true
+        }.onFailure { youtubeService.setAuth(previousAuth) }
+    }
+    val clearYouTubeCookiesAction: suspend () -> Unit = {
+        youtubeService.clearCookies()
+        withContext(Dispatchers.IO) { playerStore.saveYouTubeAuth(api.youtube.YouTubeAuthBundle()) }
+        youtubeHasCookies = false
+    }
+    val favoriteSongAction: suspend (model.SongItem) -> Unit = { song ->
+        val favorites = playlists.firstOrNull { it.id == FAVORITES_PLAYLIST_ID }
+            ?: Playlist(FAVORITES_PLAYLIST_ID, "我喜欢的音乐", modifiedAt = System.currentTimeMillis())
+        replacePlaylist(favorites.addSong(song, System.currentTimeMillis()))
+    }
+    val downloadSongAction: suspend (model.SongItem) -> Result<Unit> = { song ->
+        runCatching {
+            downloadManager.enqueue(song)
+            Unit
+        }
+    }
+
+    NeriTheme(
+        followSystemDark = themeSettings.followSystemDark,
+        forceDark = themeSettings.forceDark,
+        seedColorHex = themeSettings.seedColorHex,
+        paletteStyle = themePaletteStyle
+    ) {
+        Box(
+            modifier = androidx.compose.ui.Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Row(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+                NeriNavigationRail(
+                    currentScreen = currentScreen,
+                    onScreenSelected = { currentScreen = it },
+                    modifier = androidx.compose.ui.Modifier.fillMaxHeight()
+                )
+
+                Box(modifier = androidx.compose.ui.Modifier.weight(1f).fillMaxHeight()) {
+                    AnimatedContent(
+                        targetState = currentScreen,
+                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                        label = "screen_transition",
+                        transitionSpec = {
+                            (scaleIn(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessLow
+                                ),
+                                initialScale = 0.85f
+                            ) + fadeIn(animationSpec = tween(300, easing = EaseInOutCubic)))
+                                .togetherWith(
+                                    scaleOut(
+                                        animationSpec = tween(200, easing = EaseInOutCubic),
+                                        targetScale = 0.95f
+                                    ) + fadeOut(animationSpec = tween(200, easing = EaseInOutCubic))
+                                )
+                        }
+                    ) { screen ->
+                        Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+                            when (screen) {
+                                Screen.Home -> HomeScreen(
+                                    playlists = playlists,
+                                    history = playbackHistory,
+                                    onPlayPlaylist = { playlistId, index ->
+                                        playlists.firstOrNull { it.id == playlistId }?.let { playlist ->
+                                            playerManager.playQueue(playlist.songs, index)
+                                        }
+                                    },
+                                    onPlayHistory = { entry -> playerManager.play(entry.toSongItem()) },
+                                    onOpenPlaylists = { currentScreen = Screen.Library }
+                                )
+
+                                Screen.Library -> LibraryHubScreen(
                                     localSongs = localSongs,
                                     playlists = playlists,
                                     history = playbackHistory,
@@ -735,7 +905,54 @@ fun MainWindow(
                                     onCancelDownload = downloadManager::cancel,
                                     onRetryDownload = downloadManager::retry,
                                     onDeleteDownload = ::deleteDownloadTask,
-                                    onDeleteDownloadedSong = ::deleteDownloadedSong
+                                    onDeleteDownloadedSong = ::deleteDownloadedSong,
+                                    platformTabs = listOf<Pair<String, @Composable () -> Unit>>(
+                                        "网易云" to {
+                                            NeteaseSourceScreen(
+                                                service = neteaseService,
+                                                bilibiliFallbackService = bilibiliService,
+                                                playerManager = playerManager,
+                                                playerReady = playerReady,
+                                                isLoggedIn = neteaseLoggedIn,
+                                                onImportCookies = importNeteaseCookiesAction,
+                                                onQrAuthenticated = neteaseQrAuthenticatedAction,
+                                                onFavoriteSong = favoriteSongAction,
+                                                playlists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID },
+                                                onAddSongToPlaylist = ::addSongToPlaylist,
+                                                onDownloadSong = downloadSongAction,
+                                                onLogout = neteaseLogoutAction
+                                            )
+                                        },
+                                        "YouTube" to {
+                                            YouTubeSourceScreen(
+                                                service = youtubeService,
+                                                playerManager = playerManager,
+                                                playerReady = playerReady,
+                                                hasCookies = youtubeHasCookies,
+                                                onImportCookies = importYouTubeCookiesAction,
+                                                onImportAuth = importYouTubeAuthAction,
+                                                onClearCookies = clearYouTubeCookiesAction,
+                                                onFavoriteSong = favoriteSongAction,
+                                                playlists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID },
+                                                onAddSongToPlaylist = ::addSongToPlaylist,
+                                                onDownloadSong = downloadSongAction
+                                            )
+                                        },
+                                        "哔哩哔哩" to {
+                                            BilibiliSourceScreen(
+                                                service = bilibiliService,
+                                                playerManager = playerManager,
+                                                playerReady = playerReady,
+                                                hasCookies = bilibiliHasCookies,
+                                                onImportCookies = importBilibiliCookiesAction,
+                                                onClearCookies = clearBilibiliCookiesAction,
+                                                onFavoriteSong = favoriteSongAction,
+                                                playlists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID },
+                                                onAddSongToPlaylist = ::addSongToPlaylist,
+                                                onDownloadSong = downloadSongAction
+                                            )
+                                        }
+                                    )
                                 )
 
                                 Screen.Explore -> OnlineSourcesScreen(
@@ -747,89 +964,20 @@ fun MainWindow(
                                     neteaseLoggedIn = neteaseLoggedIn,
                                     bilibiliHasCookies = bilibiliHasCookies,
                                     youtubeHasCookies = youtubeHasCookies,
-                                    onImportNeteaseCookies = { cookies ->
-                                        runCatching {
-                                            neteaseService.setLoginCookies(cookies)
-                                            neteaseService.warmUpSession()
-                                            check(neteaseService.isLoggedIn()) { "Cookie 中缺少有效的 MUSIC_U" }
-                                            withContext(Dispatchers.IO) {
-                                                playerStore.saveNeteaseCookies(neteaseService.getCookies())
-                                            }
-                                            neteaseLoggedIn = true
-                                        }
-                                    },
-                                    onNeteaseQrAuthenticated = { cookies ->
-                                        neteaseService.setLoginCookies(cookies)
-                                        withContext(Dispatchers.IO) {
-                                            playerStore.saveNeteaseCookies(neteaseService.getCookies())
-                                        }
-                                        neteaseLoggedIn = true
-                                    },
-                                    onNeteaseLogout = {
-                                        neteaseService.logout()
-                                        withContext(Dispatchers.IO) { playerStore.saveNeteaseCookies(emptyMap()) }
-                                        neteaseLoggedIn = false
-                                    },
-                                    onImportBilibiliCookies = { cookies ->
-                                        val previousCookies = bilibiliService.getCookies()
-                                        runCatching {
-                                            bilibiliService.setCookies(cookies)
-                                            check(bilibiliService.hasLoginCookies()) { "Cookie 中缺少有效的 SESSDATA" }
-                                            withContext(Dispatchers.IO) {
-                                                playerStore.saveBilibiliCookies(bilibiliService.getCookies())
-                                            }
-                                            bilibiliHasCookies = true
-                                        }.onFailure { bilibiliService.setCookies(previousCookies) }
-                                    },
-                                    onClearBilibiliCookies = {
-                                        bilibiliService.clearCookies()
-                                        withContext(Dispatchers.IO) {
-                                            playerStore.saveBilibiliCookies(emptyMap())
-                                        }
-                                        bilibiliHasCookies = false
-                                    },
-                                    onImportYouTubeCookies = { cookies ->
-                                        val previousAuth = youtubeService.getAuth()
-                                        runCatching {
-                                            youtubeService.setCookies(cookies)
-                                            check(youtubeService.isLoggedIn()) { "未检测到有效的 YouTube 登录 Cookie" }
-                                            withContext(Dispatchers.IO) {
-                                                playerStore.saveYouTubeAuth(youtubeService.getAuth())
-                                            }
-                                            youtubeHasCookies = true
-                                        }.onFailure { youtubeService.setAuth(previousAuth) }
-                                    },
-                                    onImportYouTubeAuth = { auth ->
-                                        val previousAuth = youtubeService.getAuth()
-                                        runCatching {
-                                            youtubeService.setAuth(auth)
-                                            check(youtubeService.isLoggedIn()) { "Chrome 未捕获到可用的 YouTube 会话" }
-                                            withContext(Dispatchers.IO) {
-                                                playerStore.saveYouTubeAuth(youtubeService.getAuth())
-                                            }
-                                            youtubeHasCookies = true
-                                        }.onFailure { youtubeService.setAuth(previousAuth) }
-                                    },
-                                    onClearYouTubeCookies = {
-                                        youtubeService.clearCookies()
-                                        withContext(Dispatchers.IO) { playerStore.saveYouTubeAuth(api.youtube.YouTubeAuthBundle()) }
-                                        youtubeHasCookies = false
-                                    },
-                                    onFavoriteSong = { song ->
-                                        val favorites = playlists.firstOrNull { it.id == FAVORITES_PLAYLIST_ID }
-                                            ?: Playlist(FAVORITES_PLAYLIST_ID, "我喜欢的音乐", modifiedAt = System.currentTimeMillis())
-                                        replacePlaylist(favorites.addSong(song, System.currentTimeMillis()))
-                                    },
+                                    onImportNeteaseCookies = importNeteaseCookiesAction,
+                                    onNeteaseQrAuthenticated = neteaseQrAuthenticatedAction,
+                                    onNeteaseLogout = neteaseLogoutAction,
+                                    onImportBilibiliCookies = importBilibiliCookiesAction,
+                                    onClearBilibiliCookies = clearBilibiliCookiesAction,
+                                    onImportYouTubeCookies = importYouTubeCookiesAction,
+                                    onImportYouTubeAuth = importYouTubeAuthAction,
+                                    onClearYouTubeCookies = clearYouTubeCookiesAction,
+                                    onFavoriteSong = favoriteSongAction,
                                     playlists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID },
                                     onAddSongToPlaylist = ::addSongToPlaylist,
-                                    onDownloadSong = { song ->
-                                        runCatching {
-                                            downloadManager.enqueue(song)
-                                            Unit
-                                        }
-                                    }
+                                    onDownloadSong = downloadSongAction
                                 )
-                                Screen.Library -> QueueScreen(
+                                Screen.Queue -> QueueScreen(
                                     songs = queue,
                                     currentIndex = playbackInfo.currentIndex,
                                     shuffleEnabled = playbackInfo.shuffleEnabled,
@@ -840,42 +988,6 @@ fun MainWindow(
                                     onClearQueue = playerManager::clearQueue,
                                     onToggleShuffle = playerManager::toggleShuffle,
                                     onCycleRepeatMode = playerManager::cycleRepeatMode
-                                )
-                                Screen.NowPlaying -> NowPlayingScreen(
-                                    song = currentSong,
-                                    playbackInfo = playbackInfo,
-                                    onSeekTo = playerManager::seekTo,
-                                    onOpenListenTogether = { currentScreen = Screen.ListenTogether },
-                                    isFavorite = currentSong?.let { song ->
-                                        playlists.firstOrNull { it.id == FAVORITES_PLAYLIST_ID }?.containsSong(song) == true
-                                    } == true,
-                                    onToggleFavorite = { currentSong?.let(::toggleFavorite) },
-                                    onDownload = { currentSong?.let { downloadManager.enqueue(it) } },
-                                    onOpenQueue = { currentScreen = Screen.Library },
-                                    onPlayPause = playerManager::togglePlayPause,
-                                    onPrevious = playerManager::previous,
-                                    onNext = playerManager::next,
-                                    onVolumeChange = { volume ->
-                                        val normalized = (volume * 100).toInt().coerceIn(0, 100)
-                                        audioSettings = audioSettings.copy(volume = normalized)
-                                        playerManager.setVolume(normalized)
-                                    },
-                                    onToggleShuffle = playerManager::toggleShuffle,
-                                    onCycleRepeatMode = playerManager::cycleRepeatMode,
-                                    onLyricOffsetChange = { offset ->
-                                        currentSong?.let { updateCurrentSongMetadata(it.copy(userLyricOffsetMs = offset)) }
-                                    },
-                                    onLyricsChanged = { lyric, translation, romanization ->
-                                        currentSong?.let {
-                                            updateCurrentSongMetadata(
-                                                it.copy(
-                                                    matchedLyric = lyric,
-                                                    matchedTranslatedLyric = translation,
-                                                    matchedRomanizedLyric = romanization
-                                                )
-                                            )
-                                        }
-                                    }
                                 )
                                 Screen.ListenTogether -> ListenTogetherScreen(
                                     sessionManager = listenTogetherSessionManager,
@@ -889,6 +1001,8 @@ fun MainWindow(
                                     onInviteConsumed = { pendingListenTogetherInvite = null }
                                 )
                                 Screen.Settings -> AppSettingsScreen(
+                                    themeSettings = themeSettings,
+                                    onThemeSettingsChanged = { themeSettings = it },
                                     audioSettings = audioSettings,
                                     onAudioSettingsChanged = { settings ->
                                         audioSettings = settings
@@ -1021,29 +1135,128 @@ fun MainWindow(
                                 )
                             }
                         }
+                    }
 
-                        if (currentScreen != Screen.NowPlaying) MiniPlayer(
+                    // MiniPlayer 吸底：Android 版 NeriMiniPlayer 式样与出入场动画
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = currentSong != null && !showNowPlaying,
+                        modifier = androidx.compose.ui.Modifier.align(Alignment.BottomCenter),
+                        enter = slideInVertically(
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            initialOffsetY = { it / 2 }
+                        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                        exit = slideOutVertically(
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            targetOffsetY = { it / 2 }
+                        ) + fadeOut(animationSpec = tween(durationMillis = 120))
+                    ) {
+                        NeriMiniPlayer(
                             title = currentSong?.let { (it.customName ?: it.name).ifBlank { "未知歌曲" } }
                                 ?: "未在播放",
                             artist = currentSong?.let { (it.customArtist ?: it.artist).ifBlank { "未知艺术家" } }
-                                ?: "从本地音乐中选择歌曲",
-                            coverUrl = currentSong?.customCoverUrl ?: currentSong?.coverUrl,
+                                ?: "从媒体库中选择歌曲",
+                            coverUrl = displayCoverUrl,
                             isPlaying = playbackInfo.isPlaying,
                             positionMs = playbackInfo.positionMs,
                             durationMs = playbackInfo.durationMs,
-                            volume = playbackInfo.volume,
-                            controlsEnabled = playerReady && currentSong != null,
+                            playPauseEnabled = playerReady && currentSong != null,
+                            isPlaybackWaiting = isPlaybackWaiting,
                             onPlayPause = playerManager::togglePlayPause,
                             onPrevious = playerManager::previous,
                             onNext = playerManager::next,
-                            onSeek = playerManager::seekTo,
+                            onExpand = { showNowPlaying = true },
+                            modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = androidx.compose.ui.Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 80.dp)
+            )
+
+            // 正在播放全屏覆盖层：Android 版行为（底部滑入 + 强制深色 + 封面取色 + 流体背景）
+            AnimatedVisibility(
+                visible = showNowPlaying,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    initialOffsetY = { fullHeight -> fullHeight }
+                ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                    targetOffsetY = { fullHeight -> fullHeight }
+                ) + fadeOut(animationSpec = tween(durationMillis = 150))
+            ) {
+                val effectiveSeedHex = if (themeSettings.dynamicColor) {
+                    coverSeedHex ?: themeSettings.seedColorHex
+                } else {
+                    themeSettings.seedColorHex
+                }
+                NeriTheme(
+                    followSystemDark = false,
+                    forceDark = true,
+                    seedColorHex = effectiveSeedHex,
+                    paletteStyle = themePaletteStyle
+                ) {
+                    Box(
+                        modifier = androidx.compose.ui.Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        if (themeSettings.nowPlayingDynamicBackground) {
+                            HyperBackground(
+                                modifier = androidx.compose.ui.Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = 0.80f },
+                                isDark = true,
+                                coverUrl = displayCoverUrl
+                            )
+                        }
+                        NowPlayingScreen(
+                            song = currentSong,
+                            playbackInfo = playbackInfo,
+                            onSeekTo = playerManager::seekTo,
+                            onOpenListenTogether = {
+                                showNowPlaying = false
+                                currentScreen = Screen.ListenTogether
+                            },
+                            isFavorite = currentSong?.let { song ->
+                                playlists.firstOrNull { it.id == FAVORITES_PLAYLIST_ID }?.containsSong(song) == true
+                            } == true,
+                            onToggleFavorite = { currentSong?.let(::toggleFavorite) },
+                            onDownload = { currentSong?.let { downloadManager.enqueue(it) } },
+                            onOpenQueue = {
+                                showNowPlaying = false
+                                currentScreen = Screen.Queue
+                            },
+                            onPlayPause = playerManager::togglePlayPause,
+                            onPrevious = playerManager::previous,
+                            onNext = playerManager::next,
                             onVolumeChange = { volume ->
                                 val normalized = (volume * 100).toInt().coerceIn(0, 100)
                                 audioSettings = audioSettings.copy(volume = normalized)
                                 playerManager.setVolume(normalized)
                             },
-                            onExpand = { currentScreen = Screen.NowPlaying },
-                            modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+                            onToggleShuffle = playerManager::toggleShuffle,
+                            onCycleRepeatMode = playerManager::cycleRepeatMode,
+                            onLyricOffsetChange = { offset ->
+                                currentSong?.let { updateCurrentSongMetadata(it.copy(userLyricOffsetMs = offset)) }
+                            },
+                            onLyricsChanged = { lyric, translation, romanization ->
+                                currentSong?.let {
+                                    updateCurrentSongMetadata(
+                                        it.copy(
+                                            matchedLyric = lyric,
+                                            matchedTranslatedLyric = translation,
+                                            matchedRomanizedLyric = romanization
+                                        )
+                                    )
+                                }
+                            },
+                            onNavigateUp = { showNowPlaying = false }
                         )
                     }
                 }

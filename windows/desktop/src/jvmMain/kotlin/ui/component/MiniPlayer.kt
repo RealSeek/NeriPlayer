@@ -18,169 +18,168 @@ package moe.ouom.neriplayer.desktop.ui.component
  * You should have received a copy of the GNU General Public License
  * along with this software.
  * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * File: moe.ouom.neriplayer.desktop.ui.component/MiniPlayer
+ * Android 版 NeriMiniPlayer 的桌面复刻：64dp 高、顶部 20dp 圆角、
+ * secondaryContainer 容器、40dp 封面。桌面额外保留上一首/下一首按钮与顶部进度细线。
  */
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/**
- * Desktop mini player - adapted from Android NeriMiniPlayer
- * KISS: Simple horizontal layout without complex gestures
- * DRY: Reuses Material 3 components for consistency
- */
+object NeriMiniPlayerDefaults {
+    val Height = 64.dp
+}
+
 @Composable
-fun MiniPlayer(
+fun NeriMiniPlayer(
     title: String,
     artist: String,
     coverUrl: String?,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
-    volume: Float,
-    controlsEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    playPauseEnabled: Boolean = true,
+    isPlaybackWaiting: Boolean = false,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onSeek: (Long) -> Unit,
-    onVolumeChange: (Float) -> Unit,
-    onExpand: () -> Unit,
-    modifier: Modifier = Modifier
+    onExpand: () -> Unit
 ) {
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-    var isSeeking by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
-    LaunchedEffect(positionMs, durationMs, isSeeking) {
-        if (!isSeeking) {
-            seekFraction = if (durationMs > 0L) {
-                (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-        }
-    }
-
-    Surface(
-        modifier = modifier.height(108.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 2.dp
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        shape = shape,
+        modifier = modifier
+            .height(NeriMiniPlayerDefaults.Height)
+            .padding(start = 16.dp, end = 8.dp)
+            .clip(shape)
+            .clickable { onExpand() }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
-            Slider(
-                value = seekFraction,
-                onValueChange = {
-                    isSeeking = true
-                    seekFraction = it
-                },
-                onValueChangeFinished = {
-                    isSeeking = false
-                    onSeek((seekFraction * durationMs).toLong())
-                },
-                enabled = controlsEnabled && durationMs > 0L,
-                modifier = Modifier.fillMaxWidth().height(24.dp)
-            )
-
+        Box {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-            // 歌曲封面
-            RemoteCoverImage(
-                coverUrl = coverUrl,
-                contentDescription = "$title 的封面",
                 modifier = Modifier
-                    .size(56.dp)
-                    .clickable { onExpand() },
-                shape = RoundedCornerShape(8.dp),
-                placeholderSize = 32.dp
-            )
-
-            // 歌曲信息
-            Column(
-                modifier = Modifier.weight(1f).clickable { onExpand() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .fillMaxWidth()
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // 播放控制
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onPrevious, enabled = controlsEnabled) {
-                    Icon(
-                        imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "上一首",
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                FilledIconButton(
-                    onClick = onPlayPause,
-                    enabled = controlsEnabled,
-                    modifier = Modifier.size(40.dp)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            color = if (coverUrl != null) Color.Transparent
+                            else MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        )
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "暂停" else "播放",
-                        modifier = Modifier.size(24.dp)
+                    if (coverUrl != null) {
+                        RemoteCoverImage(
+                            coverUrl = coverUrl,
+                            contentDescription = null,
+                            modifier = Modifier.size(40.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            placeholderSize = 20.dp
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.size(40.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MusicNote,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                IconButton(onClick = onNext, enabled = controlsEnabled) {
+                IconButton(onClick = onPrevious, enabled = playPauseEnabled) {
                     Icon(
-                        imageVector = Icons.Default.SkipNext,
+                        imageVector = Icons.Outlined.SkipPrevious,
+                        contentDescription = "上一首",
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+
+                IconButton(onClick = onPlayPause, enabled = playPauseEnabled) {
+                    PlaybackControlIndicator(
+                        isPlaying = isPlaying,
+                        isPlaybackWaiting = isPlaybackWaiting,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        progressIndicatorSize = 22.dp,
+                        progressStrokeWidth = 2.dp
+                    )
+                }
+
+                IconButton(onClick = onNext, enabled = playPauseEnabled) {
+                    Icon(
+                        imageVector = Icons.Outlined.SkipNext,
                         contentDescription = "下一首",
-                        modifier = Modifier.size(24.dp)
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
 
-            Icon(
-                imageVector = if (volume <= 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                contentDescription = "音量",
-                modifier = Modifier.size(20.dp)
-            )
-            Slider(
-                value = volume.coerceIn(0f, 1f),
-                onValueChange = onVolumeChange,
-                enabled = controlsEnabled,
-                modifier = Modifier.width(120.dp)
-            )
+            // 顶部进度细线：桌面版以极简形式保留播放进度信息
+            if (durationMs > 0L) {
+                val fraction = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth(fraction)
+                        .height(2.dp)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                )
             }
         }
     }

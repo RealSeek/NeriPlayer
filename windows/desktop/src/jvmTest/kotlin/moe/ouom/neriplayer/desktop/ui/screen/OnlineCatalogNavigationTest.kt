@@ -16,10 +16,9 @@ import player.YOUTUBE_CHANNEL_ID
 
 class OnlineCatalogNavigationTest {
     @Test
-    fun `三个来源保留目录详情与搜索入口`() {
-        assertEquals(listOf("推荐歌单", "排行榜", "我的歌单", "搜索"), NeteaseSourceMode.entries.map { it.title })
-        assertEquals(listOf("我的收藏", "搜索"), BilibiliSourceMode.entries.map { it.title })
-        assertEquals(listOf("为你推荐", "资料库", "搜索"), YouTubeSourceMode.entries.map { it.title })
+    fun `媒体库平台目录只保留浏览入口，搜索移至探索页`() {
+        assertEquals(listOf("推荐歌单", "排行榜", "我的歌单"), NeteaseSourceMode.entries.map { it.title })
+        assertEquals(listOf("为你推荐", "资料库"), YouTubeSourceMode.entries.map { it.title })
     }
 
     @Test

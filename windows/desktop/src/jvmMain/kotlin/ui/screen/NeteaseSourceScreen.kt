@@ -2,6 +2,10 @@ package moe.ouom.neriplayer.desktop.ui.screen
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -13,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import api.bili.BiliService
 import api.netease.NeteaseService
 import api.netease.Playlist as NeteasePlaylist
@@ -23,14 +28,14 @@ import model.MusicPlatform
 import model.NeteaseArtistSummary
 import model.Playlist
 import model.SongItem
+import moe.ouom.neriplayer.desktop.ui.component.PlatformAccountBar
 import player.DesktopPlayerManager
 import player.NETEASE_CHANNEL_ID
 
 internal enum class NeteaseSourceMode(val title: String) {
     RECOMMENDED("推荐歌单"),
     TOPLIST("排行榜"),
-    LIBRARY("我的歌单"),
-    SEARCH("搜索")
+    LIBRARY("我的歌单")
 }
 
 @Composable
@@ -57,9 +62,11 @@ internal fun NeteaseSourceScreen(
     var busy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var requestGeneration by remember { mutableStateOf(0) }
+    var showCookieDialog by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var accountError by remember { mutableStateOf<String?>(null) }
 
     fun loadList() {
-        if (mode == NeteaseSourceMode.SEARCH) return
         val generation = ++requestGeneration
         val requestMode = mode
         scope.launch {
@@ -83,7 +90,6 @@ internal fun NeteaseSourceScreen(
                         onFailure = { Result.failure(it) }
                     )
                 }
-                NeteaseSourceMode.SEARCH -> Result.success(emptyList())
             }
             if (generation == requestGeneration && requestMode == mode) {
                 result
@@ -118,13 +124,36 @@ internal fun NeteaseSourceScreen(
     }
 
     LaunchedEffect(mode, isLoggedIn) {
-        if (mode != NeteaseSourceMode.SEARCH) loadList() else {
-            requestGeneration++
-            busy = false
-        }
+        loadList()
     }
 
     Column(modifier.fillMaxSize()) {
+        PlatformAccountBar(
+            platformName = "网易云音乐",
+            loggedIn = isLoggedIn
+        ) {
+            if (isLoggedIn) {
+                OutlinedButton(onClick = { scope.launch { onLogout() } }) {
+                    Text("退出登录")
+                }
+            } else {
+                OutlinedButton(onClick = { showQrDialog = true }) {
+                    Text("扫码登录")
+                }
+                Button(onClick = { showCookieDialog = true }) {
+                    Text("导入 Cookie")
+                }
+            }
+        }
+        accountError?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+        }
+
         TabRow(selectedTabIndex = mode.ordinal) {
             NeteaseSourceMode.entries.forEach { item ->
                 Tab(
@@ -135,23 +164,7 @@ internal fun NeteaseSourceScreen(
             }
         }
 
-        if (mode == NeteaseSourceMode.SEARCH) {
-            OnlineMusicScreen(
-                service = service,
-                bilibiliFallbackService = bilibiliFallbackService,
-                playerManager = playerManager,
-                playerReady = playerReady,
-                isLoggedIn = isLoggedIn,
-                onImportCookies = onImportCookies,
-                onQrAuthenticated = onQrAuthenticated,
-                onFavoriteSong = onFavoriteSong,
-                playlists = playlists,
-                onAddSongToPlaylist = onAddSongToPlaylist,
-                onDownloadSong = onDownloadSong,
-                onLogout = onLogout,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
+        run {
             val selected = selectedPlaylist
             if (selected == null) {
                 val entries = remotePlaylists.map { playlist ->
@@ -180,7 +193,7 @@ internal fun NeteaseSourceScreen(
                     },
                     actionLabel = if (mode == NeteaseSourceMode.LIBRARY && !isLoggedIn) "前往登录" else null,
                     onAction = if (mode == NeteaseSourceMode.LIBRARY && !isLoggedIn) {
-                        { mode = NeteaseSourceMode.SEARCH }
+                        { showQrDialog = true }
                     } else null,
                     modifier = Modifier.weight(1f)
                 )
@@ -212,6 +225,32 @@ internal fun NeteaseSourceScreen(
                 )
             }
         }
+    }
+
+    if (showQrDialog) {
+        QrLoginDialog(
+            service = service,
+            onDismiss = { showQrDialog = false },
+            onAuthenticated = { cookies ->
+                accountError = null
+                onQrAuthenticated(cookies)
+            }
+        )
+    }
+    if (showCookieDialog) {
+        CookieImportDialog(
+            onDismiss = { showCookieDialog = false },
+            onImport = { raw ->
+                scope.launch {
+                    onImportCookies(parseNeteaseCookies(raw))
+                        .onSuccess {
+                            accountError = null
+                            showCookieDialog = false
+                        }
+                        .onFailure { accountError = it.message ?: "Cookie 导入失败" }
+                }
+            }
+        )
     }
 }
 

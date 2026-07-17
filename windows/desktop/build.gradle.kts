@@ -106,6 +106,9 @@ kotlin {
                 implementation(compose.material3)
                 implementation(compose.materialIconsExtended)
 
+                // 动态取色（Material You 色板生成，与 Android 版 NeriTheme 一致）
+                implementation("com.materialkolor:material-kolor:2.1.1")
+
                 // libVLC for audio playback
                 implementation("uk.co.caprica:vlcj:4.8.3")
                 implementation("net.java.dev.jna:jna-platform-jpms:5.14.0")

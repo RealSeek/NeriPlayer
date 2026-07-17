@@ -303,7 +303,7 @@ fun BilibiliMusicScreen(
 }
 
 @Composable
-private fun BilibiliQrLoginDialog(
+internal fun BilibiliQrLoginDialog(
     service: BiliService,
     onDismiss: () -> Unit,
     onAuthenticated: suspend (Map<String, String>) -> Result<Unit>
@@ -368,7 +368,7 @@ private fun BilibiliQrLoginDialog(
 }
 
 @Composable
-private fun BilibiliCookieDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+internal fun BilibiliCookieDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
     var cookieText by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
